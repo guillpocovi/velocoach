@@ -1,0 +1,654 @@
+from __future__ import annotations
+
+import uuid
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .commute_classifier import classify_activity
+from .config import REPO_ROOT
+from .db import Database, now_iso
+from .demo_seed import seed_demo_data
+from .garmin_client import login_garmin, sync_garmin_wellness
+from .intervals_client import (
+    push_workout_to_intervals,
+    sync_intervals,
+    test_intervals_connection,
+)
+from .llm_coach import (
+    chat_with_coach,
+    check_llm_health,
+    generate_activity_debrief,
+    generate_ai_workout,
+    get_or_generate_morning_briefing,
+    get_or_generate_weekly_plan,
+)
+from .physiology import (
+    build_coach_context,
+    compute_commute_analytics,
+    compute_pmc_series,
+    compute_progression_levels,
+    compute_readiness,
+    recommend_next_focus,
+)
+from .strava_client import (
+    exchange_strava_code,
+    get_strava_auth_url,
+    upload_activity_to_strava,
+)
+from .workouts import (
+    WORKOUT_LIBRARY,
+    expand_segments_for_chart,
+    pick_recommended_workout,
+    serialize_template,
+    to_intervals_workout_text,
+    to_zwo_xml,
+    validate_custom_segments,
+)
+
+app = FastAPI(title="VeloCoach AI", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+db = Database()
+
+
+def _ensure_initial_demo_data() -> None:
+    """On first launch with an empty DB and demo_mode=True, seed realistic 90-day commuter + Zwift history."""
+    if db.get_setting("demo_mode"):
+        acts = db.list_activities(days=120, limit=1)
+        if not acts:
+            seed_demo_data(db, days=90)
+
+
+_ensure_initial_demo_data()
+
+
+def _compute_full_state(days: int = 90) -> dict[str, Any]:
+    settings = db.get_all_settings()
+    activities = db.list_activities(days=max(days, 90), limit=400)
+    wellness = db.list_wellness(days=max(days, 90))
+    ftp = float(settings["athlete"].get("ftp", 265))
+
+    pmc = compute_pmc_series(activities, wellness, days=days)
+    readiness = compute_readiness(pmc, settings["athlete"])
+    progression = compute_progression_levels(activities, ftp)
+    commute_stats = compute_commute_analytics(activities, settings["commute_rules"])
+    next_focus = recommend_next_focus(readiness, progression, commute_stats, pmc)
+    recommended_workout = pick_recommended_workout(next_focus["recommended_zone"], progression, ftp)
+    context = build_coach_context(
+        settings, activities, pmc, readiness, progression, commute_stats, next_focus
+    )
+    return {
+        "settings": settings,
+        "activities": activities,
+        "pmc": pmc,
+        "readiness": readiness,
+        "progression": progression,
+        "commute_stats": commute_stats,
+        "next_focus": next_focus,
+        "recommended_workout": recommended_workout,
+        "context": context,
+    }
+
+
+def _safe_settings_view(settings: dict[str, Any]) -> dict[str, Any]:
+    """Return settings to the frontend without leaking raw API secrets/tokens."""
+    safe = {
+        "demo_mode": settings["demo_mode"],
+        "athlete": settings["athlete"],
+        "commute_rules": settings["commute_rules"],
+        "intervals": {
+            "athlete_id": settings["intervals"].get("athlete_id", ""),
+            "has_api_key": bool(settings["intervals"].get("api_key")),
+            "last_sync": settings["intervals"].get("last_sync"),
+        },
+        "garmin": {
+            "enabled": settings["garmin"].get("enabled", False),
+            "email": settings["garmin"].get("email", ""),
+            "connected": settings["garmin"].get("connected", False),
+            "last_sync": settings["garmin"].get("last_sync"),
+        },
+        "strava": {
+            "client_id": settings["strava"].get("client_id", ""),
+            "has_client_secret": bool(settings["strava"].get("client_secret")),
+            "redirect_uri": settings["strava"].get("redirect_uri", ""),
+            "auto_upload_non_commutes": settings["strava"].get("auto_upload_non_commutes", False),
+            "connected": bool(settings["strava"].get("refresh_token")),
+            "athlete_name": settings["strava"].get("athlete_name", ""),
+        },
+        "llm": {
+            "base_url": settings["llm"].get("base_url", ""),
+            "has_api_key": bool(settings["llm"].get("api_key")),
+            "fast_model": settings["llm"].get("fast_model", ""),
+            "coach_model": settings["llm"].get("coach_model", ""),
+            "think_model": settings["llm"].get("think_model", ""),
+            "timeout_seconds": settings["llm"].get("timeout_seconds", 120),
+        },
+    }
+    return safe
+
+
+# ---------- Pydantic Request Schemas ----------
+
+class CheckInRequest(BaseModel):
+    legs: int = Field(..., ge=1, le=5)
+    energy: int = Field(..., ge=1, le=5)
+    soreness: int = Field(..., ge=1, le=5)
+    notes: str = ""
+
+
+class CategoryOverrideRequest(BaseModel):
+    category: str = Field(..., pattern="^(commute|commute_extended|training|zwift|recovery)$")
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=4000)
+    deep_think: bool = False
+
+
+class ScheduleWorkoutRequest(BaseModel):
+    date_key: str
+    template_id: str | None = None
+    title: str | None = None
+    zone_focus: str = "sweet_spot"
+    description: str = ""
+    segments: list[dict[str, Any]] | None = None
+    push_to_intervals: bool = False
+
+
+class AiWorkoutRequest(BaseModel):
+    prompt: str = Field(..., min_length=3, max_length=600)
+
+
+class IntervalsTestRequest(BaseModel):
+    athlete_id: str
+    api_key: str
+
+
+class GarminLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class SettingsPatchRequest(BaseModel):
+    athlete: dict[str, Any] | None = None
+    commute_rules: dict[str, Any] | None = None
+    intervals: dict[str, Any] | None = None
+    strava: dict[str, Any] | None = None
+    llm: dict[str, Any] | None = None
+
+
+# ---------- Core Endpoints ----------
+
+@app.get("/api/health")
+def health() -> dict[str, Any]:
+    acts = db.list_activities(days=365, limit=500)
+    return {
+        "ok": True,
+        "demo_mode": db.get_setting("demo_mode"),
+        "activity_count": len(acts),
+        "today": date.today().isoformat(),
+    }
+
+
+@app.get("/api/dashboard")
+def get_dashboard(days: int = Query(90, ge=14, le=365)) -> dict[str, Any]:
+    state = _compute_full_state(days=days)
+    latest_ride_date = state["context"]["recent_14_rides"][0]["date"] if state["context"]["recent_14_rides"] else "none"
+    briefing_key = f"briefing:{state['context']['today']}:{latest_ride_date}:{state['readiness']['score']}"
+    weekly_key = f"weekly_plan:{state['context']['today']}:{state['context']['current_form'].get('ctl_fitness')}"
+
+    planned = db.list_planned_workouts(
+        start_date=(date.today() - timedelta(days=1)).isoformat(),
+        end_date=(date.today() + timedelta(days=14)).isoformat(),
+    )
+    ftp = float(state["settings"]["athlete"].get("ftp", 265))
+    for pw in planned:
+        pw["chart_steps"] = expand_segments_for_chart(pw["segments"], ftp)
+
+    return {
+        "demo_mode": state["settings"]["demo_mode"],
+        "athlete": state["settings"]["athlete"],
+        "current_form": state["pmc"][-1] if state["pmc"] else None,
+        "readiness": state["readiness"],
+        "progression": state["progression"],
+        "commute_stats": state["commute_stats"],
+        "next_focus": state["next_focus"],
+        "recommended_workout": state["recommended_workout"],
+        "planned_workouts": planned,
+        "recent_activities": state["activities"][:8],
+        "pmc": state["pmc"],
+        "cached_briefing": db.get_cache(briefing_key),
+        "cached_weekly_plan": db.get_cache(weekly_key),
+    }
+
+
+@app.post("/api/checkin")
+def submit_checkin(req: CheckInRequest) -> dict[str, Any]:
+    today_key = date.today().isoformat()
+    db.upsert_wellness(
+        {
+            "date_key": today_key,
+            "source": "checkin",
+            "subjective_legs": req.legs,
+            "subjective_energy": req.energy,
+            "subjective_soreness": req.soreness,
+            "notes": req.notes,
+            "is_demo": 1 if db.get_setting("demo_mode") else 0,
+        }
+    )
+    state = _compute_full_state(days=90)
+    return {"ok": True, "readiness": state["readiness"]}
+
+
+# ---------- Activities & Strava Commute Router ----------
+
+@app.get("/api/activities")
+def list_activities_api(
+    days: int = Query(90, ge=7, le=365),
+    category: str = Query("all"),
+) -> dict[str, Any]:
+    items = db.list_activities(days=days, category=category)
+    return {"activities": items, "count": len(items)}
+
+
+@app.get("/api/activities/{activity_id:path}")
+def get_activity_api(activity_id: str) -> dict[str, Any]:
+    act = db.get_activity(activity_id)
+    if not act:
+        raise HTTPException(status_code=404, detail="Activity not found")
+    return act
+
+
+@app.patch("/api/activities/{activity_id:path}/category")
+def override_activity_category(activity_id: str, req: CategoryOverrideRequest) -> dict[str, Any]:
+    act = db.get_activity(activity_id)
+    if not act:
+        raise HTTPException(status_code=404, detail="Activity not found")
+
+    new_strava = act["strava_status"]
+    if new_strava not in ("uploaded", "already_on_strava"):
+        if req.category == "commute":
+            new_strava = "not_eligible"
+        else:
+            auto = bool(db.get_setting("strava").get("auto_upload_non_commutes"))
+            new_strava = "queued" if auto else "pending_review"
+
+    with db.connect() as conn:
+        conn.execute(
+            """
+            UPDATE activities
+            SET category = ?, category_override = 1,
+                classification_reason = ?, strava_status = ?
+            WHERE id = ?
+            """,
+            (req.category, f"Manual override → {req.category}", new_strava, activity_id),
+        )
+    return db.get_activity(activity_id)  # type: ignore[return-value]
+
+
+@app.post("/api/activities/reclassify")
+def reclassify_all_activities() -> dict[str, Any]:
+    settings = db.get_all_settings()
+    rules = settings["commute_rules"]
+    athlete = settings["athlete"]
+    auto = bool(settings["strava"].get("auto_upload_non_commutes"))
+    acts = db.list_activities(days=365, limit=1000)
+    updated = 0
+    with db.connect() as conn:
+        for a in acts:
+            if a.get("category_override"):
+                continue
+            cls = classify_activity(a, rules, athlete, auto_upload_non_commutes=auto)
+            next_strava = (
+                a["strava_status"]
+                if a["strava_status"] in ("uploaded", "already_on_strava", "skipped")
+                else cls.default_strava_status
+            )
+            conn.execute(
+                """
+                UPDATE activities
+                SET category = ?, category_auto = ?, classification_reason = ?,
+                    classification_confidence = ?, strava_status = ?
+                WHERE id = ?
+                """,
+                (cls.category, cls.category, cls.reason, cls.confidence, next_strava, a["id"]),
+            )
+            updated += 1
+    return {"ok": True, "reclassified": updated}
+
+
+@app.post("/api/activities/{activity_id:path}/strava/upload")
+async def strava_upload_api(activity_id: str, force: bool = Query(False)) -> dict[str, Any]:
+    try:
+        return await upload_activity_to_strava(db, activity_id, force=force)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Strava upload failed: {exc}") from exc
+
+
+@app.post("/api/activities/{activity_id:path}/strava/skip")
+def strava_skip_api(activity_id: str) -> dict[str, Any]:
+    act = db.get_activity(activity_id)
+    if not act:
+        raise HTTPException(status_code=404, detail="Activity not found")
+    with db.connect() as conn:
+        conn.execute("UPDATE activities SET strava_status = 'skipped' WHERE id = ?", (activity_id,))
+    return {"ok": True, "id": activity_id, "strava_status": "skipped"}
+
+
+@app.post("/api/activities/{activity_id:path}/debrief")
+async def activity_debrief_api(activity_id: str, force: bool = Query(False)) -> dict[str, Any]:
+    act = db.get_activity(activity_id)
+    if not act:
+        raise HTTPException(status_code=404, detail="Activity not found")
+    state = _compute_full_state(days=90)
+    try:
+        return await generate_activity_debrief(db, act, state["context"], force=force)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"LLM debrief failed: {exc}") from exc
+
+
+# ---------- Workouts & TrainerRoad-Style Library ----------
+
+@app.get("/api/workouts/library")
+def get_workout_library() -> dict[str, Any]:
+    ftp = float(db.get_setting("athlete").get("ftp", 265))
+    return {"ftp": ftp, "workouts": [serialize_template(t, ftp) for t in WORKOUT_LIBRARY]}
+
+
+@app.get("/api/workouts/planned")
+def get_planned_workouts() -> dict[str, Any]:
+    ftp = float(db.get_setting("athlete").get("ftp", 265))
+    items = db.list_planned_workouts()
+    for w in items:
+        w["chart_steps"] = expand_segments_for_chart(w["segments"], ftp)
+    return {"workouts": items}
+
+
+@app.post("/api/workouts/schedule")
+async def schedule_workout_api(req: ScheduleWorkoutRequest) -> dict[str, Any]:
+    ftp = float(db.get_setting("athlete").get("ftp", 265))
+    if req.template_id:
+        tpl = next((t for t in WORKOUT_LIBRARY if t.id == req.template_id), None)
+        if not tpl:
+            raise HTTPException(status_code=404, detail="Workout template not found")
+        title = req.title or tpl.title
+        zone_focus = tpl.zone_focus
+        description = req.description or tpl.description
+        segments = tpl.segments
+        duration_min = tpl.duration_min
+        if_val = tpl.intensity_factor
+        tss = float(tpl.target_tss)
+        source = "library"
+    else:
+        if not req.segments:
+            raise HTTPException(status_code=400, detail="Either template_id or segments is required")
+        segments, duration_min, if_val, tss = validate_custom_segments(req.segments)
+        title = req.title or "Custom Structured Session"
+        zone_focus = req.zone_focus
+        description = req.description
+        source = "ai_coach"
+
+    intervals_text = to_intervals_workout_text(title, description, segments)
+    wid = f"plan-{uuid.uuid4().hex[:10]}"
+    event_id = None
+    push_note = None
+
+    if req.push_to_intervals:
+        icu = db.get_setting("intervals")
+        if icu.get("athlete_id") and icu.get("api_key"):
+            ev = await push_workout_to_intervals(
+                icu["athlete_id"], icu["api_key"], req.date_key, title, description, intervals_text
+            )
+            event_id = str(ev.get("id") or "")
+        else:
+            push_note = "Saved locally (connect Intervals.icu in Settings to sync to Garmin/Zwift)."
+
+    record = {
+        "id": wid,
+        "date_key": req.date_key,
+        "title": title,
+        "zone_focus": zone_focus,
+        "duration_min": duration_min,
+        "target_tss": tss,
+        "intensity_factor": if_val,
+        "description": description,
+        "intervals_text": intervals_text,
+        "segments": segments,
+        "source": source,
+        "intervals_event_id": event_id,
+    }
+    db.save_planned_workout(record)
+    record["chart_steps"] = expand_segments_for_chart(segments, ftp)
+    return {"ok": True, "workout": record, "note": push_note}
+
+
+@app.post("/api/workouts/ai-generate")
+async def ai_generate_workout_api(req: AiWorkoutRequest) -> dict[str, Any]:
+    state = _compute_full_state(days=90)
+    try:
+        workout = await generate_ai_workout(db, req.prompt, state["context"])
+        return {"ok": True, "workout": workout}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI workout generation failed: {exc}") from exc
+
+
+@app.post("/api/workouts/{workout_id}/push-intervals")
+async def push_planned_workout_api(workout_id: str, date_key: str | None = Query(None)) -> dict[str, Any]:
+    icu = db.get_setting("intervals")
+    if not icu.get("athlete_id") or not icu.get("api_key"):
+        raise HTTPException(status_code=400, detail="Configure Intervals.icu Athlete ID & API Key in Settings first.")
+
+    pw = db.get_planned_workout(workout_id)
+    if pw:
+        dk = date_key or pw["date_key"]
+        ev = await push_workout_to_intervals(
+            icu["athlete_id"], icu["api_key"], dk, pw["title"], pw["description"], pw["intervals_text"]
+        )
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE planned_workouts SET intervals_event_id = ? WHERE id = ?",
+                (str(ev.get("id") or ""), workout_id),
+            )
+        return {"ok": True, "intervals_event_id": ev.get("id")}
+
+    tpl = next((t for t in WORKOUT_LIBRARY if t.id == workout_id), None)
+    if not tpl:
+        raise HTTPException(status_code=404, detail="Workout not found")
+    dk = date_key or date.today().isoformat()
+    intervals_text = to_intervals_workout_text(tpl.title, tpl.description, tpl.segments)
+    ev = await push_workout_to_intervals(
+        icu["athlete_id"], icu["api_key"], dk, tpl.title, tpl.description, intervals_text
+    )
+    return {"ok": True, "intervals_event_id": ev.get("id")}
+
+
+@app.get("/api/workouts/{workout_id}/zwo")
+def download_zwo_api(workout_id: str) -> PlainTextResponse:
+    pw = db.get_planned_workout(workout_id)
+    if pw:
+        xml = to_zwo_xml(pw["title"], pw["description"], pw["segments"])
+        fname = f"{pw['title'].lower().replace(' ', '_')}.zwo"
+        return PlainTextResponse(
+            xml,
+            media_type="application/xml",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    tpl = next((t for t in WORKOUT_LIBRARY if t.id == workout_id), None)
+    if not tpl:
+        raise HTTPException(status_code=404, detail="Workout not found")
+    xml = to_zwo_xml(tpl.title, tpl.description, tpl.segments)
+    fname = f"{tpl.id}.zwo"
+    return PlainTextResponse(
+        xml,
+        media_type="application/xml",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+# ---------- AI Coach Endpoints ----------
+
+@app.get("/api/llm/health")
+async def llm_health_api() -> dict[str, Any]:
+    return await check_llm_health(db)
+
+
+@app.post("/api/coach/briefing")
+async def coach_briefing_api(force: bool = Query(False)) -> dict[str, Any]:
+    state = _compute_full_state(days=90)
+    try:
+        return await get_or_generate_morning_briefing(db, state["context"], force=force)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"LLM briefing failed: {exc}") from exc
+
+
+@app.post("/api/coach/weekly-plan")
+async def coach_weekly_plan_api(force: bool = Query(False)) -> dict[str, Any]:
+    state = _compute_full_state(days=90)
+    try:
+        return await get_or_generate_weekly_plan(db, state["context"], force=force)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"LLM weekly plan failed: {exc}") from exc
+
+
+@app.get("/api/coach/chat")
+def get_chat_history() -> dict[str, Any]:
+    return {"messages": db.list_chat_messages(limit=60)}
+
+
+@app.post("/api/coach/chat")
+async def post_chat_message(req: ChatRequest) -> dict[str, Any]:
+    state = _compute_full_state(days=90)
+    try:
+        reply = await chat_with_coach(db, req.message, state["context"], deep_think=req.deep_think)
+        return {"ok": True, "reply": reply}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Coach chat failed: {exc}") from exc
+
+
+@app.delete("/api/coach/chat")
+def delete_chat_history() -> dict[str, Any]:
+    db.clear_chat()
+    return {"ok": True}
+
+
+# ---------- Settings & Integrations ----------
+
+@app.get("/api/settings")
+def get_settings_api() -> dict[str, Any]:
+    return _safe_settings_view(db.get_all_settings())
+
+
+@app.patch("/api/settings")
+def patch_settings_api(req: SettingsPatchRequest) -> dict[str, Any]:
+    for section in ("athlete", "commute_rules", "intervals", "strava", "llm"):
+        patch = getattr(req, section)
+        if patch is not None:
+            # Never overwrite stored secret with blank string if user left masked field empty
+            cleaned = dict(patch)
+            for secret_k in ("api_key", "client_secret"):
+                if secret_k in cleaned and cleaned[secret_k] == "":
+                    cleaned.pop(secret_k)
+            db.update_setting(section, cleaned)
+    return _safe_settings_view(db.get_all_settings())
+
+
+@app.post("/api/sync/intervals/test")
+async def test_intervals_api(req: IntervalsTestRequest) -> dict[str, Any]:
+    try:
+        return await test_intervals_connection(req.athlete_id.strip(), req.api_key.strip())
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Intervals.icu connection failed: {exc}") from exc
+
+
+@app.post("/api/sync/intervals")
+async def run_intervals_sync(days: int = Query(90, ge=7, le=365)) -> dict[str, Any]:
+    try:
+        return await sync_intervals(db, days=days)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Intervals.icu sync failed: {exc}") from exc
+
+
+@app.post("/api/sync/garmin/login")
+async def garmin_login_api(req: GarminLoginRequest) -> dict[str, Any]:
+    try:
+        return await login_garmin(db, req.email.strip(), req.password)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Garmin login failed: {exc}") from exc
+
+
+@app.post("/api/sync/garmin")
+async def garmin_sync_api(days: int = Query(21, ge=1, le=90)) -> dict[str, Any]:
+    try:
+        return await sync_garmin_wellness(db, days=days)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Garmin sync failed: {exc}") from exc
+
+
+@app.get("/api/strava/auth-url")
+def strava_auth_url_api() -> dict[str, Any]:
+    try:
+        return {"url": get_strava_auth_url(db)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/strava/callback")
+async def strava_callback_api(code: str | None = None, error: str | None = None) -> Any:
+    if error or not code:
+        return RedirectResponse(url="/?tab=settings&strava=error")
+    try:
+        await exchange_strava_code(db, code)
+        return RedirectResponse(url="/?tab=settings&strava=connected")
+    except Exception as exc:
+        return HTMLResponse(f"<h3>Strava OAuth failed: {exc}</h3><a href='/'>Return to VeloCoach</a>", status_code=400)
+
+
+@app.post("/api/demo/seed")
+def seed_demo_api() -> dict[str, Any]:
+    db.clear_demo_data()
+    return seed_demo_data(db, days=90)
+
+
+@app.post("/api/demo/clear")
+def clear_demo_api() -> dict[str, Any]:
+    db.clear_demo_data()
+    db.update_setting("demo_mode", False)
+    return {"ok": True}
+
+
+# ---------- Static SPA Serving (Frontend Dist) ----------
+
+FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
+if (FRONTEND_DIST / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
+
+
+@app.get("/{full_path:path}")
+def serve_spa(full_path: str) -> Any:
+    if full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="API endpoint not found")
+    index_file = FRONTEND_DIST / "index.html"
+    if index_file.exists():
+        candidate = FRONTEND_DIST / full_path
+        if full_path and candidate.is_file():
+            return FileResponse(str(candidate))
+        return FileResponse(str(index_file))
+    return HTMLResponse(
+        "<h2>VeloCoach AI Backend Running</h2><p>Build the frontend with <code>npm --prefix frontend run build</code>.</p>"
+    )

@@ -1,0 +1,580 @@
+from __future__ import annotations
+
+import math
+from datetime import date, datetime, timedelta
+from statistics import mean, pstdev
+from typing import Any
+
+
+ZONE_NAMES = [
+    ("endurance", "Endurance (Z2)", 0.56, 0.75),
+    ("tempo", "Tempo (Z3)", 0.76, 0.87),
+    ("sweet_spot", "Sweet Spot", 0.88, 0.94),
+    ("threshold", "Threshold (Z4)", 0.95, 1.05),
+    ("vo2max", "VO2max (Z5)", 1.06, 1.20),
+    ("anaerobic", "Anaerobic (Z6+)", 1.21, 2.50),
+]
+
+
+def compute_pmc_series(
+    activities: list[dict[str, Any]],
+    wellness: list[dict[str, Any]],
+    days: int = 90,
+) -> list[dict[str, Any]]:
+    """
+    Build a unified daily Performance Management Chart (CTL/ATL/TSB) series,
+    enriching missing wellness CTL/ATL using standard 42d / 7d exponential moving averages.
+    Also splits daily TSS into commute_tss vs training_tss (and zwift_tss).
+    """
+    today = date.today()
+    start = today - timedelta(days=days - 1)
+
+    well_by_day = {w["date_key"]: w for w in wellness}
+    daily_tss: dict[str, dict[str, float]] = {}
+    for act in activities:
+        dk = act["date_key"]
+        tss = float(act.get("tss") or 0.0)
+        cat = act.get("category") or "training"
+        bucket = daily_tss.setdefault(
+            dk, {"total": 0.0, "commute": 0.0, "training": 0.0, "zwift": 0.0}
+        )
+        bucket["total"] += tss
+        if cat in ("commute", "commute_extended"):
+            bucket["commute"] += tss
+        elif cat == "zwift":
+            bucket["zwift"] += tss
+            bucket["training"] += tss
+        else:
+            bucket["training"] += tss
+
+    # Seed initial CTL/ATL from earliest wellness entry if present
+    ctl = 42.0
+    atl = 42.0
+    earliest_w = next((well_by_day[d] for d in sorted(well_by_day) if well_by_day[d].get("ctl") is not None), None)
+    if earliest_w:
+        ctl = float(earliest_w["ctl"])
+        atl = float(earliest_w.get("atl") or ctl)
+
+    series: list[dict[str, Any]] = []
+    ctl_history: list[float] = []
+
+    for i in range(days):
+        d = start + timedelta(days=i)
+        dk = d.isoformat()
+        w = well_by_day.get(dk, {})
+        tss_info = daily_tss.get(dk, {"total": 0.0, "commute": 0.0, "training": 0.0, "zwift": 0.0})
+
+        if w.get("ctl") is not None and w.get("atl") is not None:
+            ctl = float(w["ctl"])
+            atl = float(w["atl"])
+        else:
+            ctl = ctl + (tss_info["total"] - ctl) / 42.0
+            atl = atl + (tss_info["total"] - atl) / 7.0
+
+        tsb = float(w["tsb"]) if w.get("tsb") is not None else (ctl - atl)
+        ctl_history.append(ctl)
+        ramp = w.get("ramp_rate")
+        if ramp is None:
+            ramp = (ctl - ctl_history[-8]) if len(ctl_history) >= 8 else 0.0
+
+        series.append(
+            {
+                "date": dk,
+                "ctl": round(ctl, 1),
+                "atl": round(atl, 1),
+                "tsb": round(tsb, 1),
+                "ramp_rate": round(float(ramp), 1),
+                "acwr": round(atl / max(ctl, 1.0), 2),
+                "total_tss": round(tss_info["total"], 1),
+                "commute_tss": round(tss_info["commute"], 1),
+                "training_tss": round(tss_info["training"], 1),
+                "zwift_tss": round(tss_info["zwift"], 1),
+                "hrv": w.get("hrv"),
+                "resting_hr": w.get("resting_hr"),
+                "sleep_hours": round(w["sleep_secs"] / 3600.0, 2) if w.get("sleep_secs") else None,
+                "sleep_score": w.get("sleep_score"),
+                "body_battery": w.get("body_battery"),
+                "stress": w.get("stress"),
+                "readiness_garmin": w.get("readiness_garmin"),
+                "weight_kg": w.get("weight_kg"),
+                "subjective_legs": w.get("subjective_legs"),
+                "subjective_energy": w.get("subjective_energy"),
+                "subjective_soreness": w.get("subjective_soreness"),
+            }
+        )
+    return series
+
+
+def compute_readiness(pmc_series: list[dict[str, Any]], athlete: dict[str, Any]) -> dict[str, Any]:
+    """
+    Garmin Pro / HRV4Training-inspired daily readiness score (0-100) with transparent component breakdown.
+    """
+    if not pmc_series:
+        return {
+            "score": 75,
+            "status": "ready",
+            "label": "Ready to Train",
+            "max_recommended_zone": "threshold",
+            "hrv_status": "unknown",
+            "hrv_7d_avg": None,
+            "hrv_baseline_60d": None,
+            "hrv_z_score": None,
+            "rhr_latest": None,
+            "rhr_baseline_30d": athlete.get("resting_hr_baseline", 50),
+            "sleep_latest_h": None,
+            "body_battery": None,
+            "factors": [],
+            "guardrails": ["No wellness history synced yet — start with moderate Z2/Sweet Spot."],
+        }
+
+    latest = pmc_series[-1]
+    prev_day = pmc_series[-2] if len(pmc_series) >= 2 else latest
+
+    hrv_vals_60 = [p["hrv"] for p in pmc_series[-60:] if p.get("hrv") is not None]
+    hrv_vals_7 = [p["hrv"] for p in pmc_series[-7:] if p.get("hrv") is not None]
+    rhr_vals_30 = [p["resting_hr"] for p in pmc_series[-30:] if p.get("resting_hr") is not None]
+    sleep_vals_3 = [p["sleep_hours"] for p in pmc_series[-3:] if p.get("sleep_hours") is not None]
+
+    hrv_base = mean(hrv_vals_60) if hrv_vals_60 else None
+    hrv_sd = max(pstdev(hrv_vals_60), 3.0) if len(hrv_vals_60) >= 7 else 6.0
+    hrv_7 = mean(hrv_vals_7) if hrv_vals_7 else None
+    hrv_latest = latest.get("hrv") or (hrv_vals_7[-1] if hrv_vals_7 else None)
+    hrv_z = ((hrv_7 - hrv_base) / hrv_sd) if (hrv_7 is not None and hrv_base is not None) else 0.0
+
+    rhr_base = mean(rhr_vals_30) if rhr_vals_30 else float(athlete.get("resting_hr_baseline", 50))
+    rhr_latest = latest.get("resting_hr") or (rhr_vals_30[-1] if rhr_vals_30 else rhr_base)
+    rhr_delta = rhr_latest - rhr_base
+
+    sleep_latest = latest.get("sleep_hours") or (sleep_vals_3[-1] if sleep_vals_3 else 7.2)
+    sleep_score_raw = latest.get("sleep_score")
+    body_battery = latest.get("body_battery")
+    tsb = float(latest.get("tsb") or 0.0)
+    acwr = float(latest.get("acwr") or 1.0)
+    yesterday_tss = float(prev_day.get("total_tss") or 0.0)
+
+    # Component scores (0-100)
+    # 1. HRV (weight 30%)
+    if hrv_z >= -0.35:
+        hrv_comp = min(100.0, 82.0 + hrv_z * 14.0)
+        hrv_status = "balanced" if hrv_z <= 1.2 else "high"
+    elif hrv_z >= -1.0:
+        hrv_comp = 65.0 + (hrv_z + 1.0) * 26.0
+        hrv_status = "unbalanced"
+    else:
+        hrv_comp = max(20.0, 58.0 + (hrv_z + 1.0) * 22.0)
+        hrv_status = "low"
+
+    # 2. Sleep (weight 25%)
+    if sleep_score_raw is not None:
+        sleep_comp = float(sleep_score_raw)
+    else:
+        sleep_comp = max(25.0, min(100.0, (sleep_latest / 7.8) * 90.0))
+
+    # 3. Form / Acute Load (weight 25%)
+    if -12 <= tsb <= 15:
+        form_comp = 88.0 - abs(tsb - 2) * 0.8
+    elif tsb < -12:
+        form_comp = max(25.0, 78.0 + (tsb + 12) * 2.4)
+    else:
+        form_comp = 80.0
+    if yesterday_tss > 110:
+        form_comp = max(25.0, form_comp - 10.0)
+
+    # 4. Resting HR & Body Battery (weight 20%)
+    rhr_comp = max(30.0, min(100.0, 88.0 - max(0.0, rhr_delta) * 7.5))
+    if body_battery is not None:
+        recovery_comp = 0.55 * rhr_comp + 0.45 * float(body_battery)
+    else:
+        recovery_comp = rhr_comp
+
+    score = 0.30 * hrv_comp + 0.25 * sleep_comp + 0.25 * form_comp + 0.20 * recovery_comp
+
+    # Optional subjective check-in modulation (-12 to +6)
+    subj_legs = latest.get("subjective_legs")
+    subj_energy = latest.get("subjective_energy")
+    if subj_legs is not None and subj_energy is not None:
+        subj_avg = (subj_legs + subj_energy) / 2.0  # 1..5
+        score += (subj_avg - 3.0) * 5.0
+
+    score = int(round(max(10.0, min(99.0, score))))
+
+    guardrails: list[str] = []
+    if hrv_z < -1.2:
+        guardrails.append(f"HRV suppressed ({hrv_z:.1f} SD below 60d baseline) — avoid VO2max/Anaerobic today.")
+    if rhr_delta >= 4.0:
+        guardrails.append(f"Resting HR elevated +{rhr_delta:.1f} bpm above baseline — monitor fatigue/illness.")
+    if sleep_latest < 6.2:
+        guardrails.append(f"Short sleep ({sleep_latest:.1f}h) — cap intensity at Endurance/Tempo or shorten intervals.")
+    if tsb < -22:
+        guardrails.append(f"Deep fatigue (TSB {tsb:.1f}) — schedule recovery spin or easy Z1 commute.")
+    if acwr > 1.35:
+        guardrails.append(f"High acute:chronic load ratio ({acwr:.2f}) — prevent overreaching this week.")
+
+    if score >= 80 and not guardrails:
+        status, label, max_zone = "prime", "Prime for Quality", "vo2max"
+    elif score >= 65 and hrv_z > -1.2 and tsb > -22:
+        status, label, max_zone = "ready", "Ready to Train", "threshold"
+    elif score >= 48:
+        status, label, max_zone = "caution", "Moderate / Endurance Only", "endurance"
+    else:
+        status, label, max_zone = "recover", "Recovery Recommended", "recovery"
+
+    if not guardrails:
+        guardrails.append("Physiological markers are green — cleared for quality structured work.")
+
+    factors = [
+        {
+            "name": "HRV Trend (7d vs 60d)",
+            "value": f"{hrv_7:.0f} ms" if hrv_7 else "—",
+            "detail": f"Base {hrv_base:.0f} ms ({hrv_z:+.1f} SD)" if hrv_base else "Building baseline",
+            "score": round(hrv_comp),
+            "status": "good" if hrv_comp >= 72 else ("warn" if hrv_comp >= 52 else "low"),
+        },
+        {
+            "name": "Sleep",
+            "value": f"{sleep_latest:.1f} h",
+            "detail": f"Score {sleep_score_raw:.0f}/100" if sleep_score_raw else "Estimated from duration",
+            "score": round(sleep_comp),
+            "status": "good" if sleep_comp >= 75 else ("warn" if sleep_comp >= 58 else "low"),
+        },
+        {
+            "name": "Training Form (TSB)",
+            "value": f"{tsb:+.1f}",
+            "detail": f"CTL {latest['ctl']:.0f} · ATL {latest['atl']:.0f} · ACWR {acwr:.2f}",
+            "score": round(form_comp),
+            "status": "good" if form_comp >= 72 else ("warn" if form_comp >= 52 else "low"),
+        },
+        {
+            "name": "RHR & Recovery",
+            "value": f"{rhr_latest:.0f} bpm",
+            "detail": (
+                f"{rhr_delta:+.1f} bpm vs base · BB {body_battery:.0f}"
+                if body_battery is not None
+                else f"{rhr_delta:+.1f} bpm vs 30d base"
+            ),
+            "score": round(recovery_comp),
+            "status": "good" if recovery_comp >= 72 else ("warn" if recovery_comp >= 52 else "low"),
+        },
+    ]
+
+    return {
+        "score": score,
+        "status": status,
+        "label": label,
+        "max_recommended_zone": max_zone,
+        "hrv_status": hrv_status,
+        "hrv_latest": round(hrv_latest, 1) if hrv_latest is not None else None,
+        "hrv_7d_avg": round(hrv_7, 1) if hrv_7 is not None else None,
+        "hrv_baseline_60d": round(hrv_base, 1) if hrv_base is not None else None,
+        "hrv_z_score": round(hrv_z, 2),
+        "rhr_latest": round(rhr_latest, 1),
+        "rhr_baseline_30d": round(rhr_base, 1),
+        "sleep_latest_h": round(sleep_latest, 2),
+        "sleep_score": round(sleep_score_raw, 0) if sleep_score_raw is not None else None,
+        "body_battery": round(body_battery, 0) if body_battery is not None else None,
+        "factors": factors,
+        "guardrails": guardrails,
+    }
+
+
+def compute_progression_levels(
+    activities: list[dict[str, Any]],
+    ftp: float,
+) -> list[dict[str, Any]]:
+    """
+    TrainerRoad-style Progression Levels (1.0 - 10.0) across 6 energy systems,
+    computed from rolling 42-day power-zone distributions & IF/duration with time decay.
+    """
+    today = date.today()
+    scores = {z[0]: 1.5 for z in ZONE_NAMES}
+    last_hit: dict[str, int | None] = {z[0]: None for z in ZONE_NAMES}
+
+    for act in activities:
+        try:
+            d = date.fromisoformat(act["date_key"])
+        except Exception:
+            continue
+        age_days = (today - d).days
+        if age_days < 0 or age_days > 42:
+            continue
+
+        # Exponential decay (half-life ~24 days)
+        decay = math.exp(-age_days / 32.0)
+        duration_min = (act.get("moving_time_s") or 0) / 60.0
+        if_val = float(act.get("intensity_factor") or 0.0)
+        pzones = act.get("power_zones")
+
+        if isinstance(pzones, dict) and any(pzones.values()):
+            # Keys z1..z7 in seconds
+            z2_m = float(pzones.get("z2", 0)) / 60.0
+            z3_m = float(pzones.get("z3", 0)) / 60.0
+            z4_m = float(pzones.get("z4", 0)) / 60.0
+            z5_m = float(pzones.get("z5", 0)) / 60.0
+            z6_m = (float(pzones.get("z6", 0)) + float(pzones.get("z7", 0))) / 60.0
+
+            if z2_m >= 25:
+                scores["endurance"] += min(1.8, (z2_m / 60.0) * 1.1) * decay
+                last_hit["endurance"] = min(last_hit["endurance"], age_days) if last_hit["endurance"] is not None else age_days
+            if z3_m >= 12:
+                scores["tempo"] += min(1.8, (z3_m / 30.0) * 1.15) * decay
+                last_hit["tempo"] = min(last_hit["tempo"], age_days) if last_hit["tempo"] is not None else age_days
+                # Sweet spot lives at upper Z3 / lower Z4
+                if 0.82 <= if_val <= 0.94 or (z3_m >= 15 and z4_m >= 8):
+                    scores["sweet_spot"] += min(2.0, ((z3_m * 0.5 + z4_m * 0.7) / 28.0) * 1.25) * decay
+                    last_hit["sweet_spot"] = min(last_hit["sweet_spot"], age_days) if last_hit["sweet_spot"] is not None else age_days
+            if z4_m >= 10:
+                scores["threshold"] += min(2.2, (z4_m / 24.0) * 1.3) * decay
+                last_hit["threshold"] = min(last_hit["threshold"], age_days) if last_hit["threshold"] is not None else age_days
+            if z5_m >= 5:
+                scores["vo2max"] += min(2.3, (z5_m / 12.0) * 1.45) * decay
+                last_hit["vo2max"] = min(last_hit["vo2max"], age_days) if last_hit["vo2max"] is not None else age_days
+            if z6_m >= 2.5:
+                scores["anaerobic"] += min(2.2, (z6_m / 6.0) * 1.4) * decay
+                last_hit["anaerobic"] = min(last_hit["anaerobic"], age_days) if last_hit["anaerobic"] is not None else age_days
+        else:
+            # Fallback using overall Intensity Factor & duration
+            if duration_min < 20 or if_val <= 0.50:
+                continue
+            if if_val < 0.75:
+                zone_key = "endurance"
+            elif if_val < 0.85:
+                zone_key = "tempo"
+            elif if_val < 0.92:
+                zone_key = "sweet_spot"
+            elif if_val < 1.01:
+                zone_key = "threshold"
+            else:
+                zone_key = "vo2max"
+            scores[zone_key] += min(2.0, (duration_min / 45.0) * 1.1) * decay
+            last_hit[zone_key] = min(last_hit[zone_key], age_days) if last_hit[zone_key] is not None else age_days
+
+    out = []
+    for key, label, low_pct, high_pct in ZONE_NAMES:
+        lvl = round(min(10.0, max(1.0, scores[key])), 1)
+        days_since = last_hit[key]
+        status = "fresh" if (days_since is not None and days_since <= 7) else (
+            "maintaining" if (days_since is not None and days_since <= 16) else "decaying"
+        )
+        out.append(
+            {
+                "zone": key,
+                "label": label,
+                "level": lvl,
+                "watts_range": f"{round(ftp * low_pct)}–{round(ftp * min(high_pct, 1.5))} W",
+                "days_since_trained": days_since,
+                "status": status,
+            }
+        )
+    return out
+
+
+def compute_commute_analytics(
+    activities: list[dict[str, Any]],
+    commute_rules: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Analyze weekday commute training load & detect 'commute intensity creep'.
+    """
+    today = date.today()
+    max_if_warn = float(commute_rules.get("max_commute_if_warning", 0.72))
+
+    last_7 = [a for a in activities if (today - date.fromisoformat(a["date_key"])).days < 7]
+    last_28 = [a for a in activities if (today - date.fromisoformat(a["date_key"])).days < 28]
+
+    def split_stats(items: list[dict[str, Any]]) -> dict[str, Any]:
+        commutes = [a for a in items if a.get("category") in ("commute", "commute_extended")]
+        training = [a for a in items if a.get("category") not in ("commute", "commute_extended")]
+        c_tss = sum(float(a.get("tss") or 0) for a in commutes)
+        t_tss = sum(float(a.get("tss") or 0) for a in training)
+        total = c_tss + t_tss
+        c_ifs = [float(a["intensity_factor"]) for a in commutes if a.get("intensity_factor")]
+        c_km = sum(float(a.get("distance_m") or 0) for a in commutes) / 1000.0
+        c_hrs = sum(float(a.get("moving_time_s") or 0) for a in commutes) / 3600.0
+        t_hrs = sum(float(a.get("moving_time_s") or 0) for a in training) / 3600.0
+        return {
+            "commute_count": len(commutes),
+            "training_count": len(training),
+            "commute_tss": round(c_tss, 1),
+            "training_tss": round(t_tss, 1),
+            "total_tss": round(total, 1),
+            "commute_share_pct": round((c_tss / total) * 100.0, 1) if total > 0 else 0.0,
+            "avg_commute_if": round(mean(c_ifs), 2) if c_ifs else None,
+            "commute_km": round(c_km, 1),
+            "commute_hours": round(c_hrs, 2),
+            "training_hours": round(t_hrs, 2),
+        }
+
+    s7 = split_stats(last_7)
+    s28 = split_stats(last_28)
+
+    recent_commutes = [
+        a for a in last_7 if a.get("category") in ("commute", "commute_extended")
+    ]
+    hot_commutes = [
+        a for a in recent_commutes
+        if (a.get("intensity_factor") or 0) > max_if_warn
+    ]
+    creep_detected = len(hot_commutes) >= 2 or ((s7["avg_commute_if"] or 0) > max_if_warn)
+    creep_message = (
+        f"Intensity creep alert: {len(hot_commutes)} of your last {len(recent_commutes)} commutes exceeded IF {max_if_warn:.2f} (avg {s7['avg_commute_if']:.2f}). Ease back to Z1/Z2 on commutes to protect quality Zwift intervals."
+        if creep_detected and recent_commutes
+        else "Commute pacing is well controlled in Z1/Z2 — great aerobic base without stealing freshness."
+    )
+
+    strava_hidden = sum(
+        1 for a in last_28 if a.get("category") == "commute" and a.get("strava_status") == "not_eligible"
+    )
+    strava_pending = sum(
+        1 for a in activities if a.get("strava_status") in ("pending_review", "queued")
+    )
+
+    return {
+        "last_7d": s7,
+        "last_28d": s28,
+        "creep_detected": creep_detected,
+        "creep_threshold_if": max_if_warn,
+        "creep_message": creep_message,
+        "hot_commute_count_7d": len(hot_commutes),
+        "commutes_kept_off_strava_28d": strava_hidden,
+        "strava_pending_review": strava_pending,
+    }
+
+
+def recommend_next_focus(
+    readiness: dict[str, Any],
+    progression: list[dict[str, Any]],
+    commute_stats: dict[str, Any],
+    pmc_series: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """
+    Deterministic TrainerRoad-style recommendation for today's workout & 7-day training focus.
+    """
+    latest = pmc_series[-1] if pmc_series else {"ctl": 45, "atl": 45, "tsb": 0, "ramp_rate": 0}
+    prog_map = {p["zone"]: p for p in progression}
+    max_zone = readiness["max_recommended_zone"]
+
+    # Determine primary training phase / limiter for FTP + all-round growth
+    ss_lvl = prog_map["sweet_spot"]["level"]
+    thr_lvl = prog_map["threshold"]["level"]
+    vo2_lvl = prog_map["vo2max"]["level"]
+    end_lvl = prog_map["endurance"]["level"]
+
+    if latest["tsb"] < -20 or readiness["status"] == "recover":
+        phase = "Recovery & Absorption"
+        focus_zone = "recovery"
+        rationale = "Accumulated fatigue from commutes and training needs 24–48h of low stress so your body absorbs the recent block."
+    elif max_zone == "endurance":
+        phase = "Aerobic Base & Durability"
+        focus_zone = "endurance"
+        rationale = "Readiness is moderate today—stack clean Zone 2 aerobic volume and keep commutes strictly easy."
+    elif ss_lvl < 4.5 or (end_lvl >= 5.0 and thr_lvl < 4.0):
+        phase = "FTP Build — Sweet Spot Progression"
+        focus_zone = "sweet_spot"
+        rationale = f"Your Endurance ({end_lvl}) is solid, while Sweet Spot ({ss_lvl}) & Threshold ({thr_lvl}) have the highest ROI for lifting FTP."
+    elif thr_lvl < 5.5 and max_zone in ("threshold", "vo2max"):
+        phase = "FTP Build — Sustained Threshold"
+        focus_zone = "threshold"
+        rationale = f"You've built a Sweet Spot base ({ss_lvl}); extending time at 95–102% FTP will push your lactate threshold upward."
+    elif vo2_lvl < 4.8 and max_zone == "vo2max":
+        phase = "Ceiling Raise — VO2max Booster"
+        focus_zone = "vo2max"
+        rationale = f"Readiness is prime ({readiness['score']}/100) and VO2max ({vo2_lvl}) is lagging behind your aerobic base—ideal day to raise your aerobic ceiling."
+    else:
+        phase = "Balanced Build — Over-Unders & Tempo"
+        focus_zone = "sweet_spot" if max_zone != "vo2max" else "threshold"
+        rationale = "Fitness is progressing steadily—focus on lactate clearance (Over-Unders) while keeping weekday commute TSS in Z1/Z2."
+
+    commute_tip = (
+        "Keep today's commute strictly <65% FTP (easy spin) so legs stay fresh for structured work."
+        if focus_zone in ("sweet_spot", "threshold", "vo2max")
+        else "Commute counts as your aerobic stimulus today—stay relaxed, high cadence, zero stoplight sprints."
+    )
+
+    return {
+        "phase": phase,
+        "recommended_zone": focus_zone,
+        "max_allowed_zone": max_zone,
+        "rationale": rationale,
+        "commute_pacing_tip": commute_tip,
+        "weekly_tss_target": round(max(260.0, min(620.0, latest["ctl"] * 7.2 + (25 if latest["ramp_rate"] < 4 else -20)))),
+        "expected_commute_tss": round(commute_stats["last_7d"]["commute_tss"] or 140.0),
+    }
+
+
+def build_coach_context(
+    settings: dict[str, Any],
+    activities: list[dict[str, Any]],
+    pmc_series: list[dict[str, Any]],
+    readiness: dict[str, Any],
+    progression: list[dict[str, Any]],
+    commute_stats: dict[str, Any],
+    next_focus: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Compact (~1,600-2,200 token) pre-computed JSON snapshot passed to llama.cpp models.
+    Ensures the LLM focuses purely on coaching nuance rather than doing telemetry arithmetic.
+    """
+    athlete = settings["athlete"]
+    latest = pmc_series[-1] if pmc_series else {}
+    recent_14 = [
+        {
+            "date": a["date_key"],
+            "name": a["name"],
+            "category": a["category"],
+            "dur_min": round((a.get("moving_time_s") or 0) / 60),
+            "km": round((a.get("distance_m") or 0) / 1000, 1),
+            "tss": round(a.get("tss") or 0),
+            "if": round(a["intensity_factor"], 2) if a.get("intensity_factor") else None,
+            "np_w": round(a["normalized_watts"]) if a.get("normalized_watts") else None,
+            "avg_hr": round(a["avg_hr"]) if a.get("avg_hr") else None,
+            "decoupling_pct": round(a["decoupling"], 1) if a.get("decoupling") is not None else None,
+            "ef": round(a["efficiency_factor"], 2) if a.get("efficiency_factor") else None,
+        }
+        for a in activities[:14]
+    ]
+
+    return {
+        "today": date.today().isoformat(),
+        "athlete": {
+            "name": athlete.get("name"),
+            "ftp_w": athlete.get("ftp"),
+            "weight_kg": athlete.get("weight_kg"),
+            "w_per_kg": round(athlete.get("ftp", 250) / max(athlete.get("weight_kg", 75), 40), 2),
+            "lthr_bpm": athlete.get("lthr"),
+            "goal": athlete.get("goal"),
+            "weekly_target_hours": athlete.get("weekly_target_hours"),
+            "commute_one_way_km": athlete.get("commute_one_way_km"),
+            "preferred_zwift_days": athlete.get("preferred_zwift_days"),
+        },
+        "current_form": {
+            "ctl_fitness": latest.get("ctl"),
+            "atl_fatigue": latest.get("atl"),
+            "tsb_form": latest.get("tsb"),
+            "ramp_rate_7d": latest.get("ramp_rate"),
+            "acwr": latest.get("acwr"),
+        },
+        "readiness": {
+            "score": readiness["score"],
+            "status": readiness["status"],
+            "label": readiness["label"],
+            "hrv_7d_ms": readiness["hrv_7d_avg"],
+            "hrv_baseline_ms": readiness["hrv_baseline_60d"],
+            "hrv_z_score": readiness["hrv_z_score"],
+            "rhr_latest": readiness["rhr_latest"],
+            "rhr_baseline": readiness["rhr_baseline_30d"],
+            "sleep_hours": readiness["sleep_latest_h"],
+            "body_battery": readiness["body_battery"],
+            "guardrails": readiness["guardrails"],
+        },
+        "progression_levels_1_to_10": {p["zone"]: p["level"] for p in progression},
+        "commute_load": {
+            "last_7d_commute_tss": commute_stats["last_7d"]["commute_tss"],
+            "last_7d_training_tss": commute_stats["last_7d"]["training_tss"],
+            "commute_share_pct_7d": commute_stats["last_7d"]["commute_share_pct"],
+            "avg_commute_if_7d": commute_stats["last_7d"]["avg_commute_if"],
+            "creep_detected": commute_stats["creep_detected"],
+            "creep_message": commute_stats["creep_message"],
+        },
+        "deterministic_recommendation": next_focus,
+        "recent_14_rides": recent_14,
+    }
