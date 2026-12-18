@@ -5,10 +5,12 @@ import {
   Bike,
   CheckCircle2,
   Download,
+  Dumbbell,
   Flame,
   HeartPulse,
   RefreshCw,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Zap,
@@ -35,7 +37,8 @@ export const TodayView: React.FC<{
   const [pushStatus, setPushStatus] = useState<string | null>(null)
 
   const form = data.current_form
-  const { readiness, commute_stats, next_focus, recommended_workout } = data
+  const { readiness, commute_stats, commute_advisory, next_focus, recommended_workout } = data
+  const todayStrength = data.weekly_plan?.[0]?.sessions.find((s) => s.environment === 'strength')
 
   const handleGenerateBriefing = async (force = false) => {
     setBriefingLoading(true)
@@ -215,6 +218,42 @@ export const TodayView: React.FC<{
                 />
               </div>
             </div>
+
+            {/* Explicit Commute Go / Easy-or-Skip / Skip Advisory */}
+            {commute_advisory && (
+              <div
+                className={`mb-2.5 rounded-xl px-3.5 py-2.5 text-xs border ${
+                  commute_advisory.verdict === 'skip'
+                    ? 'border-rose-500/45 bg-rose-950/40 text-rose-100'
+                    : commute_advisory.verdict === 'caution'
+                    ? 'border-amber-500/45 bg-amber-950/35 text-amber-100'
+                    : commute_advisory.verdict === 'go'
+                    ? 'border-emerald-500/35 bg-emerald-950/25 text-emerald-100'
+                    : 'border-slate-700 bg-slate-900/60 text-slate-300'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-bold">
+                    {commute_advisory.verdict === 'skip' ? (
+                      <ShieldAlert className="h-4 w-4 text-rose-400" />
+                    ) : commute_advisory.verdict === 'caution' ? (
+                      <AlertTriangle className="h-4 w-4 text-amber-400" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                    )}
+                    Today&apos;s Commute Call: {commute_advisory.headline}
+                  </span>
+                  {commute_advisory.max_commute_watts !== null && (
+                    <span className="rounded-full bg-slate-950/60 px-2 py-0.5 text-[11px] font-semibold tabular">
+                      {commute_advisory.max_commute_watts === 0
+                        ? `Save ~${commute_advisory.est_roundtrip_tss} TSS`
+                        : `Cap ≤ ${commute_advisory.max_commute_watts} W`}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 opacity-90 leading-relaxed">{commute_advisory.reason}</p>
+              </div>
+            )}
 
             <div
               className={`rounded-lg px-3 py-2 text-xs flex items-start gap-2 border ${
@@ -405,6 +444,18 @@ export const TodayView: React.FC<{
             </div>
             {pushStatus && (
               <div className="text-xs text-cyan-300">{pushStatus}</div>
+            )}
+            {todayStrength && (
+              <div className="mt-3 rounded-xl border border-purple-500/30 bg-purple-950/20 p-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-purple-300">
+                    <Dumbbell className="h-3.5 w-3.5" />
+                    Also Today: {todayStrength.title}
+                  </span>
+                  <span className="text-slate-400 tabular">{todayStrength.duration_min}m</span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">{todayStrength.description}</p>
+              </div>
             )}
           </div>
         </div>

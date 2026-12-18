@@ -31,6 +31,7 @@ from .llm_coach import (
 )
 from .physiology import (
     build_coach_context,
+    build_weekly_plan,
     compute_commute_analytics,
     compute_pmc_series,
     compute_progression_levels,
@@ -85,9 +86,33 @@ def _compute_full_state(days: int = 90) -> dict[str, Any]:
     progression = compute_progression_levels(activities, ftp)
     commute_stats = compute_commute_analytics(activities, settings["commute_rules"])
     next_focus = recommend_next_focus(readiness, progression, commute_stats, pmc)
-    recommended_workout = pick_recommended_workout(next_focus["recommended_zone"], progression, ftp)
+    planned = db.list_planned_workouts(
+        start_date=(date.today() - timedelta(days=1)).isoformat(),
+        end_date=(date.today() + timedelta(days=14)).isoformat(),
+    )
+    for pw in planned:
+        pw["chart_steps"] = expand_segments_for_chart(pw["segments"], ftp)
+
+    weekly_plan = build_weekly_plan(
+        settings, readiness, progression, commute_stats, pmc, planned
+    )
+    commute_advisory = weekly_plan[0]["commute_advisory"] if weekly_plan else None
+    # Prefer today's planned cycling workout if one exists in weekly_plan, else pick_recommended_workout
+    today_bike = next(
+        (s for s in (weekly_plan[0]["sessions"] if weekly_plan else []) if s["environment"] in ("indoor", "outdoor")),
+        None,
+    )
+    recommended_workout = today_bike or pick_recommended_workout(next_focus["recommended_zone"], progression, ftp)
     context = build_coach_context(
-        settings, activities, pmc, readiness, progression, commute_stats, next_focus
+        settings,
+        activities,
+        pmc,
+        readiness,
+        progression,
+        commute_stats,
+        next_focus,
+        commute_advisory=commute_advisory,
+        weekly_plan=weekly_plan,
     )
     return {
         "settings": settings,
@@ -96,8 +121,11 @@ def _compute_full_state(days: int = 90) -> dict[str, Any]:
         "readiness": readiness,
         "progression": progression,
         "commute_stats": commute_stats,
+        "commute_advisory": commute_advisory,
         "next_focus": next_focus,
         "recommended_workout": recommended_workout,
+        "planned_workouts": planned,
+        "weekly_plan": weekly_plan,
         "context": context,
     }
 
@@ -149,7 +177,7 @@ class CheckInRequest(BaseModel):
 
 
 class CategoryOverrideRequest(BaseModel):
-    category: str = Field(..., pattern="^(commute|commute_extended|training|zwift|recovery)$")
+    category: str = Field(..., pattern="^(commute|commute_extended|training|zwift|recovery|strength)$")
 
 
 class ChatRequest(BaseModel):
@@ -209,14 +237,6 @@ def get_dashboard(days: int = Query(90, ge=14, le=365)) -> dict[str, Any]:
     briefing_key = f"briefing:{state['context']['today']}:{latest_ride_date}:{state['readiness']['score']}"
     weekly_key = f"weekly_plan:{state['context']['today']}:{state['context']['current_form'].get('ctl_fitness')}"
 
-    planned = db.list_planned_workouts(
-        start_date=(date.today() - timedelta(days=1)).isoformat(),
-        end_date=(date.today() + timedelta(days=14)).isoformat(),
-    )
-    ftp = float(state["settings"]["athlete"].get("ftp", 265))
-    for pw in planned:
-        pw["chart_steps"] = expand_segments_for_chart(pw["segments"], ftp)
-
     return {
         "demo_mode": state["settings"]["demo_mode"],
         "athlete": state["settings"]["athlete"],
@@ -224,9 +244,11 @@ def get_dashboard(days: int = Query(90, ge=14, le=365)) -> dict[str, Any]:
         "readiness": state["readiness"],
         "progression": state["progression"],
         "commute_stats": state["commute_stats"],
+        "commute_advisory": state["commute_advisory"],
         "next_focus": state["next_focus"],
         "recommended_workout": state["recommended_workout"],
-        "planned_workouts": planned,
+        "planned_workouts": state["planned_workouts"],
+        "weekly_plan": state["weekly_plan"],
         "recent_activities": state["activities"][:8],
         "pmc": state["pmc"],
         "cached_briefing": db.get_cache(briefing_key),
@@ -434,6 +456,20 @@ async def schedule_workout_api(req: ScheduleWorkoutRequest) -> dict[str, Any]:
     db.save_planned_workout(record)
     record["chart_steps"] = expand_segments_for_chart(segments, ftp)
     return {"ok": True, "workout": record, "note": push_note}
+
+
+@app.delete("/api/workouts/planned/{workout_id}")
+def delete_planned_workout_api(workout_id: str) -> dict[str, Any]:
+    with db.connect() as conn:
+        conn.execute("DELETE FROM planned_workouts WHERE id = ?", (workout_id,))
+    return {"ok": True, "deleted": workout_id}
+
+
+@app.delete("/api/workouts/planned/date/{date_key}")
+def reset_planned_day_api(date_key: str) -> dict[str, Any]:
+    with db.connect() as conn:
+        conn.execute("DELETE FROM planned_workouts WHERE date_key = ?", (date_key,))
+    return {"ok": True, "reset_date": date_key}
 
 
 @app.post("/api/workouts/ai-generate")

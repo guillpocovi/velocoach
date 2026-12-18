@@ -6,6 +6,10 @@ from statistics import mean, pstdev
 from typing import Any
 
 
+from .workouts import WORKOUT_LIBRARY, pick_recommended_workout, serialize_template
+
+DAY_ABBR = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
 ZONE_NAMES = [
     ("endurance", "Endurance (Z2)", 0.56, 0.75),
     ("tempo", "Tempo (Z3)", 0.76, 0.87),
@@ -501,6 +505,270 @@ def recommend_next_focus(
     }
 
 
+def compute_commute_advisory(
+    readiness: dict[str, Any],
+    pmc_series: list[dict[str, Any]],
+    commute_stats: dict[str, Any],
+    athlete: dict[str, Any],
+    has_key_workout_today: bool,
+    is_commute_day: bool,
+) -> dict[str, Any]:
+    """
+    Explicit Go / Easy-or-Skip / Skip bike commute decision engine.
+    Protects key Zwift/Outdoor workouts and recovery when fatigue or HRV risk is elevated.
+    """
+    ftp = float(athlete.get("ftp", 265))
+    one_way_km = float(athlete.get("commute_one_way_km", 11.5))
+    est_roundtrip_tss = round((one_way_km * 2 / 24.0) * (0.65 ** 2) * 100.0)
+
+    latest = pmc_series[-1] if pmc_series else {"tsb": 0.0, "acwr": 1.0}
+    prev_day = pmc_series[-2] if len(pmc_series) >= 2 else {"total_tss": 0.0}
+    score = int(readiness["score"])
+    hrv_z = float(readiness.get("hrv_z_score") or 0.0)
+    tsb = float(latest.get("tsb") or 0.0)
+    yesterday_tss = float(prev_day.get("total_tss") or 0.0)
+    creep = bool(commute_stats.get("creep_detected"))
+
+    if not is_commute_day:
+        return {
+            "verdict": "rest_commute",
+            "headline": "Non-Commute Day",
+            "reason": "No work commute scheduled today—put your energy straight into your planned ride or recovery.",
+            "max_commute_watts": None,
+            "est_roundtrip_tss": 0,
+            "is_commute_day": False,
+        }
+
+    # RED — Skip Bike Commute Today
+    if score < 52 or hrv_z < -1.3 or tsb < -20 or (has_key_workout_today and score < 60 and yesterday_tss >= 85):
+        reasons = []
+        if score < 52:
+            reasons.append(f"readiness is low ({score}/100)")
+        if hrv_z < -1.3:
+            reasons.append(f"HRV is suppressed ({hrv_z:.1f} SD)")
+        if tsb < -20:
+            reasons.append(f"deep fatigue (TSB {tsb:.1f})")
+        if has_key_workout_today and yesterday_tss >= 85:
+            reasons.append(f"heavy yesterday ({round(yesterday_tss)} TSS) before today's key workout")
+        why = ", ".join(reasons) or "high accumulated fatigue"
+        return {
+            "verdict": "skip",
+            "headline": "Skip Bike Commute Today",
+            "reason": f"Fatigue risk detected ({why}). Take transit, car, or WFH today to save ~{est_roundtrip_tss} TSS and protect your legs.",
+            "max_commute_watts": 0,
+            "est_roundtrip_tss": est_roundtrip_tss,
+            "is_commute_day": True,
+        }
+
+    # AMBER — Spin Ultra-Easy Z1 or Skip to Protect Tonight's Key Workout
+    if (has_key_workout_today and (score < 74 or tsb < -10 or hrv_z < -0.6 or creep)) or yesterday_tss >= 100:
+        cap_w = round(ftp * 0.58)
+        notes = []
+        if has_key_workout_today:
+            notes.append("key quality workout scheduled today")
+        if hrv_z < -0.6:
+            notes.append(f"HRV dipping ({hrv_z:.1f} SD)")
+        if creep:
+            notes.append("recent commute intensity creep detected")
+        if yesterday_tss >= 100:
+            notes.append(f"yesterday was a big day ({round(yesterday_tss)} TSS)")
+        return {
+            "verdict": "caution",
+            "headline": "Spin Easy Z1 or Skip Commute",
+            "reason": f"Protect your freshness ({'; '.join(notes)}). If riding to work, strictly cap power ≤ {cap_w} W (58% FTP) — or skip the bike commute to hit peak watts tonight.",
+            "max_commute_watts": cap_w,
+            "est_roundtrip_tss": est_roundtrip_tss,
+            "is_commute_day": True,
+        }
+
+    # GREEN — Bike Commute Cleared
+    cap_w = round(ftp * (0.64 if has_key_workout_today else 0.70))
+    return {
+        "verdict": "go",
+        "headline": "Commute Cleared — Ride Easy Z1/Z2",
+        "reason": (
+            f"Readiness ({score}/100) and form (TSB {tsb:+.1f}) support stacking today's commute (~{est_roundtrip_tss} TSS) with your training. Keep efforts ≤ {cap_w} W."
+        ),
+        "max_commute_watts": cap_w,
+        "est_roundtrip_tss": est_roundtrip_tss,
+        "is_commute_day": True,
+    }
+
+
+def build_weekly_plan(
+    settings: dict[str, Any],
+    readiness: dict[str, Any],
+    progression: list[dict[str, Any]],
+    commute_stats: dict[str, Any],
+    pmc_series: list[dict[str, Any]],
+    planned_workouts: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """
+    Generate a 7-day interactive weekly training plan (starting today) combining:
+    - Configured Indoor Zwift days (e.g. 2x/wk)
+    - Configured Outdoor ride day(s) (e.g. 1x/wk)
+    - Configured Strength Training days (with smart interference-effect selection)
+    - Daily Commute Go/Easy/Skip guidance
+    - Persisted user overrides from planned_workouts
+    """
+    athlete = settings["athlete"]
+    ftp = float(athlete.get("ftp", 265))
+    commute_days = set(athlete.get("commute_days") or ["Mon", "Tue", "Wed", "Thu", "Fri"])
+    zwift_days = set(athlete.get("preferred_zwift_days") or ["Tue", "Thu"])
+    outdoor_days = set(athlete.get("preferred_outdoor_days") or ["Sat"])
+    strength_days = set(athlete.get("preferred_strength_days") or ["Mon", "Thu"])
+
+    today = date.today()
+    next_focus = recommend_next_focus(readiness, progression, commute_stats, pmc_series)
+
+    # Index persisted user/custom workouts by date_key
+    saved_by_day: dict[str, list[dict[str, Any]]] = {}
+    for pw in planned_workouts:
+        saved_by_day.setdefault(pw["date_key"], []).append(pw)
+
+    # Order cycling focus zones across the indoor slots so the week has TrainerRoad variety
+    primary_zone = next_focus["recommended_zone"]
+    secondary_zone = (
+        "vo2max"
+        if primary_zone in ("sweet_spot", "threshold") and readiness["max_recommended_zone"] == "vo2max"
+        else ("threshold" if primary_zone == "sweet_spot" else "sweet_spot")
+    )
+    if primary_zone in ("recovery", "endurance"):
+        secondary_zone = "endurance"
+
+    indoor_slot_idx = 0
+    strength_slot_idx = 0
+    week_cards: list[dict[str, Any]] = []
+
+    for offset in range(7):
+        d = today + timedelta(days=offset)
+        dk = d.isoformat()
+        day_name = DAY_ABBR[d.weekday()]
+        is_today = offset == 0
+        is_commute = day_name in commute_days
+        is_zwift = day_name in zwift_days
+        is_outdoor = day_name in outdoor_days
+        is_strength = day_name in strength_days
+
+        sessions: list[dict[str, Any]] = []
+        saved_today = saved_by_day.get(dk, [])
+
+        if saved_today:
+            for pw in saved_today:
+                tpl = next((t for t in WORKOUT_LIBRARY if t.title == pw["title"]), None)
+                sessions.append(
+                    {
+                        "id": pw["id"],
+                        "title": pw["title"],
+                        "zone_focus": pw["zone_focus"],
+                        "environment": (tpl.environment if tpl else ("strength" if pw["zone_focus"] == "strength" else "indoor")),
+                        "duration_min": pw["duration_min"],
+                        "target_tss": pw["target_tss"],
+                        "intensity_factor": pw["intensity_factor"],
+                        "description": pw.get("description", ""),
+                        "exercises": tpl.exercises if (tpl and tpl.exercises) else [],
+                        "chart_steps": pw.get("chart_steps", []),
+                        "intervals_text": pw["intervals_text"],
+                        "intervals_event_id": pw.get("intervals_event_id"),
+                        "is_saved": True,
+                    }
+                )
+        else:
+            # Auto-prescribe cycling session (Indoor Zwift or Outdoor)
+            if is_outdoor:
+                out_zone = "endurance" if (is_today and readiness["status"] in ("caution", "recover")) else (
+                    "sweet_spot" if primary_zone in ("sweet_spot", "threshold", "vo2max") else "endurance"
+                )
+                w = pick_recommended_workout(out_zone, progression, ftp, environment="outdoor")
+                sessions.append({**w, "is_saved": False})
+            elif is_zwift:
+                zone_choice = primary_zone if indoor_slot_idx == 0 else secondary_zone
+                if is_today and readiness["status"] == "recover":
+                    zone_choice = "recovery"
+                elif is_today and readiness["status"] == "caution" and zone_choice in ("threshold", "vo2max", "anaerobic"):
+                    zone_choice = "endurance"
+                w = pick_recommended_workout(zone_choice, progression, ftp, environment="indoor")
+                sessions.append({**w, "is_saved": False})
+                indoor_slot_idx += 1
+
+            # Auto-prescribe Strength session (smart interference spacing!)
+            if is_strength:
+                tomorrow_name = DAY_ABBR[(d + timedelta(days=1)).weekday()]
+                hard_tomorrow = tomorrow_name in zwift_days or tomorrow_name in outdoor_days
+                has_bike_today = is_zwift or is_outdoor
+                if is_today and readiness["status"] == "recover":
+                    tpl_id = "lib-strength-core-stability"
+                elif strength_slot_idx == 0 and not hard_tomorrow:
+                    tpl_id = "lib-strength-lower-power"
+                elif has_bike_today:
+                    tpl_id = "lib-strength-maintenance"
+                else:
+                    tpl_id = "lib-strength-core-stability"
+                tpl = next(t for t in WORKOUT_LIBRARY if t.id == tpl_id)
+                sw = serialize_template(tpl, ftp)
+                if has_bike_today:
+                    sw["description"] = f"Do AFTER your ride (or ≥6h apart) — {sw['description']}"
+                sessions.append({**sw, "is_saved": False})
+                strength_slot_idx += 1
+
+        has_key_bike = any(
+            s["environment"] in ("indoor", "outdoor") and s["zone_focus"] not in ("recovery",)
+            for s in sessions
+        )
+        if is_today:
+            commute_adv = compute_commute_advisory(
+                readiness, pmc_series, commute_stats, athlete, has_key_bike, is_commute
+            )
+        else:
+            # Projected commute guidance for upcoming days
+            if not is_commute:
+                commute_adv = {
+                    "verdict": "rest_commute",
+                    "headline": "No Commute",
+                    "reason": "Weekend / off-commute day.",
+                    "max_commute_watts": None,
+                    "est_roundtrip_tss": 0,
+                    "is_commute_day": False,
+                }
+            elif has_key_bike:
+                cap_w = round(ftp * 0.62)
+                commute_adv = {
+                    "verdict": "caution" if readiness["status"] in ("caution", "recover") else "go",
+                    "headline": "Easy Z1/Z2 Commute" if readiness["status"] not in ("caution", "recover") else "Easy Z1 or Skip",
+                    "reason": f"Key ride scheduled — cap commute ≤ {cap_w} W or skip bike commute if legs feel heavy.",
+                    "max_commute_watts": cap_w,
+                    "est_roundtrip_tss": round((float(athlete.get("commute_one_way_km", 11.5)) * 2 / 24.0) * 42.25),
+                    "is_commute_day": True,
+                }
+            else:
+                cap_w = round(ftp * 0.68)
+                commute_adv = {
+                    "verdict": "go",
+                    "headline": "Commute OK (Z1/Z2)",
+                    "reason": f"Easy aerobic commute day (≤ {cap_w} W).",
+                    "max_commute_watts": cap_w,
+                    "est_roundtrip_tss": round((float(athlete.get("commute_one_way_km", 11.5)) * 2 / 24.0) * 42.25),
+                    "is_commute_day": True,
+                }
+
+        week_cards.append(
+            {
+                "date": dk,
+                "day_name": day_name,
+                "is_today": is_today,
+                "is_commute_day": is_commute,
+                "commute_advisory": commute_adv,
+                "sessions": sessions,
+                "planned_tss": round(
+                    sum(float(s.get("target_tss") or 0) for s in sessions)
+                    + (commute_adv["est_roundtrip_tss"] if commute_adv["verdict"] == "go" else 0)
+                ),
+            }
+        )
+
+    return week_cards
+
+
 def build_coach_context(
     settings: dict[str, Any],
     activities: list[dict[str, Any]],
@@ -509,6 +777,8 @@ def build_coach_context(
     progression: list[dict[str, Any]],
     commute_stats: dict[str, Any],
     next_focus: dict[str, Any],
+    commute_advisory: dict[str, Any] | None = None,
+    weekly_plan: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
     Compact (~1,600-2,200 token) pre-computed JSON snapshot passed to llama.cpp models.
@@ -545,6 +815,9 @@ def build_coach_context(
             "weekly_target_hours": athlete.get("weekly_target_hours"),
             "commute_one_way_km": athlete.get("commute_one_way_km"),
             "preferred_zwift_days": athlete.get("preferred_zwift_days"),
+            "preferred_outdoor_days": athlete.get("preferred_outdoor_days"),
+            "preferred_strength_days": athlete.get("preferred_strength_days"),
+            "commute_days": athlete.get("commute_days"),
         },
         "current_form": {
             "ctl_fitness": latest.get("ctl"),
@@ -576,5 +849,15 @@ def build_coach_context(
             "creep_message": commute_stats["creep_message"],
         },
         "deterministic_recommendation": next_focus,
+        "today_commute_advisory": commute_advisory,
+        "upcoming_7d_plan": [
+            {
+                "date": d["date"],
+                "day": d["day_name"],
+                "commute": d["commute_advisory"]["headline"],
+                "sessions": [f"{s['environment']}: {s['title']} ({s['duration_min']}m)" for s in d["sessions"]] or ["Rest / Commute Only"],
+            }
+            for d in (weekly_plan or [])
+        ],
         "recent_14_rides": recent_14,
     }

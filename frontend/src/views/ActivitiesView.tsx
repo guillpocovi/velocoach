@@ -18,6 +18,7 @@ const CAT_BADGE: Record<string, string> = {
   zwift: 'bg-orange-500/15 text-orange-300 border-orange-500/30',
   training: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
   recovery: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  strength: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30',
 }
 
 function StravaBadge({ status }: { status: Activity['strava_status'] }) {
@@ -391,6 +392,7 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
                   <option value="training">Outdoor Training (Strava)</option>
                   <option value="zwift">Zwift Indoor</option>
                   <option value="recovery">Recovery Ride</option>
+                  <option value="strength">Strength Training</option>
                 </select>
               </div>
               <div className="flex items-center justify-between text-xs">

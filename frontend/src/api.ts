@@ -53,6 +53,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  deletePlannedWorkout: (workoutId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/workouts/planned/${encodeURIComponent(workoutId)}`, {
+      method: 'DELETE',
+    }),
+  resetPlannedDay: (dateKey: string) =>
+    apiFetch<{ ok: boolean }>(`/api/workouts/planned/date/${encodeURIComponent(dateKey)}`, {
+      method: 'DELETE',
+    }),
   aiGenerateWorkout: (prompt: string) =>
     apiFetch<{ ok: boolean; workout: WorkoutItem }>('/api/workouts/ai-generate', {
       method: 'POST',

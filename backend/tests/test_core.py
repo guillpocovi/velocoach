@@ -13,6 +13,8 @@ from app.config import DEFAULT_SETTINGS
 from app.db import Database
 from app.demo_seed import seed_demo_data
 from app.physiology import (
+    build_weekly_plan,
+    compute_commute_advisory,
     compute_commute_analytics,
     compute_pmc_series,
     compute_progression_levels,
@@ -178,3 +180,42 @@ def test_api_smoke(tmp_path: Path):
     zwo = client.get("/api/workouts/lib-ss-3x12/zwo")
     assert zwo.status_code == 200
     assert "<workout_file>" in zwo.text
+    assert body["commute_advisory"]["verdict"] in ("go", "caution", "skip", "rest_commute")
+    assert len(body["weekly_plan"]) == 7
+
+
+def test_commute_advisory_and_weekly_planner(tmp_path: Path):
+    db = Database(tmp_path / "week.db")
+    seed_demo_data(db, days=45)
+    settings = db.get_all_settings()
+    acts = db.list_activities(days=45)
+    well = db.list_wellness(days=45)
+    pmc = compute_pmc_series(acts, well, days=45)
+    readiness = compute_readiness(pmc, settings["athlete"])
+    prog = compute_progression_levels(acts, ftp=265)
+    commute_stats = compute_commute_analytics(acts, settings["commute_rules"])
+
+    # Low readiness -> explicit SKIP bike commute
+    tired_readiness = {**readiness, "score": 44, "hrv_z_score": -1.6, "status": "recover"}
+    skip_adv = compute_commute_advisory(
+        tired_readiness, pmc, commute_stats, settings["athlete"], has_key_workout_today=True, is_commute_day=True
+    )
+    assert skip_adv["verdict"] == "skip"
+    assert skip_adv["max_commute_watts"] == 0
+
+    # Moderate readiness + key workout -> CAUTION (easy Z1 or skip)
+    caution_readiness = {**readiness, "score": 66, "hrv_z_score": -0.7, "status": "ready"}
+    caution_adv = compute_commute_advisory(
+        caution_readiness, pmc, commute_stats, settings["athlete"], has_key_workout_today=True, is_commute_day=True
+    )
+    assert caution_adv["verdict"] == "caution"
+    assert caution_adv["max_commute_watts"] < 170
+
+    # Weekly planner produces 7 days with indoor Zwift, outdoor ride, and strength sessions
+    plan = build_weekly_plan(settings, readiness, prog, commute_stats, pmc, [])
+    assert len(plan) == 7
+    envs = {s["environment"] for d in plan for s in d["sessions"]}
+    assert "indoor" in envs
+    assert "outdoor" in envs
+    assert "strength" in envs
+

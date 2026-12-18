@@ -9,13 +9,15 @@ from xml.sax.saxutils import escape
 class WorkoutTemplate:
     id: str
     title: str
-    zone_focus: str  # recovery, endurance, tempo, sweet_spot, threshold, vo2max, anaerobic
+    zone_focus: str  # recovery, endurance, tempo, sweet_spot, threshold, vo2max, anaerobic, strength
     level: float     # TrainerRoad-style difficulty 1.0 - 9.0
     duration_min: int
     target_tss: int
     intensity_factor: float
     description: str
     segments: list[dict[str, Any]]  # [{label, minutes, pct_ftp, pct_ftp_end?, repeats?, off_minutes?, off_pct_ftp?}]
+    environment: str = "indoor"     # 'indoor' | 'outdoor' | 'strength'
+    exercises: list[dict[str, str]] | None = None  # For strength templates: [{name, sets, reps, cue}]
 
 
 WORKOUT_LIBRARY: list[WorkoutTemplate] = [
@@ -192,6 +194,124 @@ WORKOUT_LIBRARY: list[WorkoutTemplate] = [
             {"label": "Warmup", "minutes": 12, "pct_ftp": 52, "pct_ftp_end": 80},
             {"label": "Anaerobic Surge", "minutes": 1, "pct_ftp": 128, "repeats": 8, "off_minutes": 3.5, "off_pct_ftp": 52},
             {"label": "Cooldown", "minutes": 7, "pct_ftp": 55, "pct_ftp_end": 45},
+        ],
+    ),
+    # ---------- Outdoor Road / Gravel Workouts (Garmin Edge Ready) ----------
+    WorkoutTemplate(
+        id="lib-outdoor-endurance-120",
+        title="Outdoor Aerobic Base & Cadence 2h",
+        zone_focus="endurance",
+        level=5.5,
+        duration_min=120,
+        target_tss=98,
+        intensity_factor=0.70,
+        environment="outdoor",
+        description="Steady outdoor Zone 2 endurance ride—keep climbs capped at 80% FTP and stay smooth in the wind to build deep durability.",
+        segments=[
+            {"label": "Roll Out Warmup", "minutes": 15, "pct_ftp": 55, "pct_ftp_end": 68},
+            {"label": "Steady Z2 Cruise", "minutes": 90, "pct_ftp": 70},
+            {"label": "Easy Spin Home", "minutes": 15, "pct_ftp": 62, "pct_ftp_end": 50},
+        ],
+    ),
+    WorkoutTemplate(
+        id="lib-outdoor-tempo-climbs-105",
+        title="Outdoor Rolling Tempo & Sweet Spot 1h45",
+        zone_focus="sweet_spot",
+        level=6.0,
+        duration_min=105,
+        target_tss=104,
+        intensity_factor=0.77,
+        environment="outdoor",
+        description="Three open-road 15-minute Sweet Spot / Tempo blocks on rolling terrain surrounded by relaxed Z2 cruising.",
+        segments=[
+            {"label": "Warmup", "minutes": 18, "pct_ftp": 55, "pct_ftp_end": 72},
+            {"label": "Road Sweet Spot", "minutes": 15, "pct_ftp": 88, "repeats": 3, "off_minutes": 8, "off_pct_ftp": 65},
+            {"label": "Z2 Cruise Home", "minutes": 18, "pct_ftp": 64, "pct_ftp_end": 52},
+        ],
+    ),
+    WorkoutTemplate(
+        id="lib-outdoor-threshold-90",
+        title="Outdoor Threshold Road Effort 1h30",
+        zone_focus="threshold",
+        level=6.2,
+        duration_min=90,
+        target_tss=96,
+        intensity_factor=0.80,
+        environment="outdoor",
+        description="Two sustained 16-minute road threshold blocks (96% FTP) on uninterrupted stretches, framed by Z2 endurance.",
+        segments=[
+            {"label": "Warmup", "minutes": 20, "pct_ftp": 55, "pct_ftp_end": 75},
+            {"label": "Road Threshold", "minutes": 16, "pct_ftp": 96, "repeats": 2, "off_minutes": 10, "off_pct_ftp": 62},
+            {"label": "Easy Spin Home", "minutes": 18, "pct_ftp": 60, "pct_ftp_end": 48},
+        ],
+    ),
+    # ---------- Cycling-Specific Strength Training ----------
+    WorkoutTemplate(
+        id="lib-strength-lower-power",
+        title="Cyclist Lower-Body Force & Torque",
+        zone_focus="strength",
+        level=5.0,
+        duration_min=40,
+        target_tss=28,
+        intensity_factor=0.60,
+        environment="strength",
+        description="Heavy, low-rep single-leg & posterior-chain force work to boost pedaling torque and sprint/climbing economy—best paired on hard-day evenings or >36h before VO2max.",
+        segments=[
+            {"label": "Dynamic Mobility", "minutes": 8, "pct_ftp": 45},
+            {"label": "Compound Strength", "minutes": 24, "pct_ftp": 75},
+            {"label": "Core & Cool-Down", "minutes": 8, "pct_ftp": 45},
+        ],
+        exercises=[
+            {"name": "Bulgarian Split Squats", "sets": "3", "reps": "6–8 / leg", "cue": "Controlled 2s lower, explosive drive up (RPE 7–8)"},
+            {"name": "Romanian Deadlift (RDL)", "sets": "3", "reps": "8", "cue": "Hinge at hips, load glutes & hamstrings, neutral spine"},
+            {"name": "Trap-Bar / Goblet Squat", "sets": "3", "reps": "6", "cue": "Full depth, drive knees out, 2 min rest between sets"},
+            {"name": "Single-Leg Calf Raise", "sets": "3", "reps": "12 / leg", "cue": "Full ankle stiffness for power transfer to the pedal"},
+            {"name": "Dead Bug + Hollow Hold", "sets": "3", "reps": "10 / side", "cue": "Lock lower back flat—anti-extension bike posture"},
+        ],
+    ),
+    WorkoutTemplate(
+        id="lib-strength-core-stability",
+        title="Cyclist Core, Glutes & Mobility 25",
+        zone_focus="strength",
+        level=3.2,
+        duration_min=25,
+        target_tss=14,
+        intensity_factor=0.50,
+        environment="strength",
+        description="Low-fatigue core stability, glute activation, and hip-flexor mobility—safe even on moderate readiness days without leaving heavy legs for tomorrow's Zwift.",
+        segments=[
+            {"label": "Hip & Thoracic Mobility", "minutes": 7, "pct_ftp": 42},
+            {"label": "Glute & Core Circuit", "minutes": 14, "pct_ftp": 58},
+            {"label": "Stretch & Decompress", "minutes": 4, "pct_ftp": 40},
+        ],
+        exercises=[
+            {"name": "Single-Leg Glute Bridge", "sets": "3", "reps": "12 / leg", "cue": "Pause 2s at top, fire glutes without hamstring cramp"},
+            {"name": "Side Plank with Hip Dip", "sets": "3", "reps": "35s / side", "cue": "Lateral pelvic stability under out-of-saddle torque"},
+            {"name": "Pallof Press (Band/Cable)", "sets": "3", "reps": "10 / side", "cue": "Anti-rotation core stability for aero/TT position"},
+            {"name": "Bird-Dog Hold", "sets": "3", "reps": "8 / side", "cue": "Slow reach, zero lumbar sway"},
+            {"name": "Couch Stretch & World's Greatest", "sets": "2", "reps": "45s / side", "cue": "Undo tight hip flexors from desk + commuting"},
+        ],
+    ),
+    WorkoutTemplate(
+        id="lib-strength-maintenance",
+        title="In-Season Strength Maintenance 30",
+        zone_focus="strength",
+        level=4.2,
+        duration_min=30,
+        target_tss=20,
+        intensity_factor=0.55,
+        environment="strength",
+        description="Crisp 2-set maintenance session (moderate load, zero failure) to preserve maximal strength during peak FTP build blocks with minimal soreness.",
+        segments=[
+            {"label": "Mobility Warmup", "minutes": 6, "pct_ftp": 45},
+            {"label": "Maintenance Lifts", "minutes": 18, "pct_ftp": 68},
+            {"label": "Core Finisher", "minutes": 6, "pct_ftp": 48},
+        ],
+        exercises=[
+            {"name": "Box Step-Up (Weighted)", "sets": "2", "reps": "8 / leg", "cue": "Cycling-specific knee angle, drive through midfoot"},
+            {"name": "Kettlebell Swing", "sets": "3", "reps": "12", "cue": "Crisp hip snap, stop well short of fatigue"},
+            {"name": "Push-Up + Renegade Row", "sets": "2", "reps": "10", "cue": "Upper-body & handlebar stability"},
+            {"name": "Copenhagen Plank (Short Lever)", "sets": "2", "reps": "25s / side", "cue": "Adductor & hip durability"},
         ],
     ),
 ]
@@ -381,13 +501,16 @@ def pick_recommended_workout(
     zone_focus: str,
     progression: list[dict[str, Any]],
     ftp: float,
+    environment: str = "indoor",
 ) -> dict[str, Any]:
-    """Select the best matching workout from the library based on zone focus & current progression level."""
+    """Select the best matching workout from the library based on zone focus, environment, & progression level."""
     level_by_zone = {p["zone"]: p["level"] for p in progression}
     target_lvl = level_by_zone.get(zone_focus, 4.0) + 0.4
-    candidates = [w for w in WORKOUT_LIBRARY if w.zone_focus == zone_focus]
+    candidates = [w for w in WORKOUT_LIBRARY if w.environment == environment and w.zone_focus == zone_focus]
     if not candidates:
-        candidates = [WORKOUT_LIBRARY[1]]
+        candidates = [w for w in WORKOUT_LIBRARY if w.environment == environment]
+    if not candidates:
+        candidates = [w for w in WORKOUT_LIBRARY if w.zone_focus == zone_focus] or [WORKOUT_LIBRARY[1]]
     best = min(candidates, key=lambda w: abs(w.level - target_lvl))
     return serialize_template(best, ftp)
 
@@ -397,12 +520,14 @@ def serialize_template(t: WorkoutTemplate, ftp: float) -> dict[str, Any]:
         "id": t.id,
         "title": t.title,
         "zone_focus": t.zone_focus,
+        "environment": t.environment,
         "level": t.level,
         "duration_min": t.duration_min,
         "target_tss": t.target_tss,
         "intensity_factor": t.intensity_factor,
         "description": t.description,
         "segments": t.segments,
+        "exercises": t.exercises or [],
         "chart_steps": expand_segments_for_chart(t.segments, ftp),
         "intervals_text": to_intervals_workout_text(t.title, t.description, t.segments),
     }

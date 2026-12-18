@@ -120,8 +120,11 @@ async def sync_intervals(db: Database, days: int = 90) -> dict[str, Any]:
     synced_acts = 0
     for item in raw_activities:
         act_type = item.get("type") or "Ride"
-        # Focus primarily on cycling activities (keep VirtualRide, GravelRide, MountainBikeRide, Ride, EBikeRide)
-        if "ride" not in act_type.lower() and "cycl" not in act_type.lower():
+        act_type_l = act_type.lower()
+        # Keep cycling rides AND strength/weight training sessions
+        is_cycling = "ride" in act_type_l or "cycl" in act_type_l
+        is_strength = any(k in act_type_l for k in ("weight", "strength", "gym"))
+        if not (is_cycling or is_strength):
             continue
 
         start_local = item.get("start_date_local") or f"{date.today().isoformat()}T08:00:00"

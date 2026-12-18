@@ -102,21 +102,50 @@ export interface WorkoutChartStep {
   zone: string
 }
 
+export interface CommuteAdvisory {
+  verdict: 'go' | 'caution' | 'skip' | 'rest_commute'
+  headline: string
+  reason: string
+  max_commute_watts: number | null
+  est_roundtrip_tss: number
+  is_commute_day: boolean
+}
+
+export interface ExerciseItem {
+  name: string
+  sets: string
+  reps: string
+  cue: string
+}
+
 export interface WorkoutItem {
   id: string
   title: string
   zone_focus: string
+  environment?: 'indoor' | 'outdoor' | 'strength'
   level?: number
   duration_min: number
   target_tss: number
   intensity_factor: number
   description: string
   segments: Record<string, unknown>[]
+  exercises?: ExerciseItem[]
   chart_steps: WorkoutChartStep[]
   intervals_text: string
   date_key?: string
   intervals_event_id?: string | null
+  is_saved?: boolean
   model?: string
+}
+
+export interface WeeklyPlanDay {
+  date: string
+  day_name: string
+  is_today: boolean
+  is_commute_day: boolean
+  commute_advisory: CommuteAdvisory
+  sessions: WorkoutItem[]
+  planned_tss: number
 }
 
 export interface Activity {
@@ -127,7 +156,7 @@ export interface Activity {
   date_key: string
   name: string
   activity_type: string
-  category: 'commute' | 'commute_extended' | 'training' | 'zwift' | 'recovery'
+  category: 'commute' | 'commute_extended' | 'training' | 'zwift' | 'recovery' | 'strength'
   category_auto: string
   category_override: boolean
   classification_reason: string
@@ -171,9 +200,11 @@ export interface DashboardPayload {
   readiness: Readiness
   progression: ProgressionLevel[]
   commute_stats: CommuteStats
+  commute_advisory: CommuteAdvisory | null
   next_focus: NextFocus
   recommended_workout: WorkoutItem
   planned_workouts: WorkoutItem[]
+  weekly_plan: WeeklyPlanDay[]
   recent_activities: Activity[]
   pmc: PmcPoint[]
   cached_briefing: AiCachedBlock | null

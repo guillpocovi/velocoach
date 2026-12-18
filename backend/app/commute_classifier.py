@@ -40,6 +40,15 @@ def classify_activity(
     trainer = bool(activity.get("trainer"))
     activity_type = (activity.get("activity_type") or "Ride").lower()
 
+    # 0. Strength / Weight Training sessions
+    if any(k in activity_type for k in ("weight", "strength", "gym", "workout")) and "ride" not in activity_type:
+        return ClassificationResult(
+            category="strength",
+            confidence=0.98,
+            reason="Strength / resistance training session (kept off Strava by default)",
+            default_strava_status="not_eligible",
+        )
+
     # 1. Indoor / Zwift rides are never commutes
     if trainer or "zwift" in name_lower or source == "ZWIFT" or "virtual" in activity_type:
         strava_status = "already_on_strava" if source in ("ZWIFT", "STRAVA") else (
