@@ -145,6 +145,19 @@ CREATE TABLE IF NOT EXISTS ftp_history (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ftp_history_date ON ftp_history(date_key ASC);
+
+CREATE TABLE IF NOT EXISTS notification_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    ref_key TEXT,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'sent',
+    error TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_notif_ref ON notification_log(kind, ref_key);
 """
 
 
@@ -572,5 +585,50 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM ftp_history ORDER BY date_key ASC, id ASC LIMIT ?", (limit,)
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def has_notification_ref(self, kind: str, ref_key: str) -> bool:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM notification_log WHERE kind = ? AND ref_key = ? AND status = 'sent' LIMIT 1",
+                (kind, ref_key),
+            ).fetchone()
+            return row is not None
+
+    def log_notification(
+        self,
+        kind: str,
+        title: str,
+        message: str,
+        ref_key: str | None = None,
+        status: str = "sent",
+        error: str | None = None,
+    ) -> dict[str, Any]:
+        ts = now_iso()
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO notification_log (kind, ref_key, title, message, status, error, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (kind, ref_key, title, message, status, error, ts),
+            )
+            nid = cur.lastrowid
+        return {
+            "id": nid,
+            "kind": kind,
+            "ref_key": ref_key,
+            "title": title,
+            "message": message,
+            "status": status,
+            "error": error,
+            "created_at": ts,
+        }
+
+    def list_notifications(self, limit: int = 25) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM notification_log ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
             return [dict(r) for r in rows]

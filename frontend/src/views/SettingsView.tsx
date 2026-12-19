@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import {
+  Bell,
   CheckCircle2,
   Cpu,
   Database as DbIcon,
@@ -7,10 +8,11 @@ import {
   MapPin,
   RefreshCw,
   Save,
+  Send,
   Shield,
 } from 'lucide-react'
 import { api } from '../api'
-import type { SettingsView as SettingsType } from '../types'
+import type { NotificationLogItem, SettingsView as SettingsType } from '../types'
 
 export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataChanged }) => {
   const [settings, setSettings] = useState<SettingsType | null>(null)
@@ -25,12 +27,15 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
   const [garminPassword, setGarminPassword] = useState('')
   const [garminMfaSession, setGarminMfaSession] = useState<string | null>(null)
   const [garminMfaCode, setGarminMfaCode] = useState('')
+  const [haToken, setHaToken] = useState('')
+  const [notifLog, setNotifLog] = useState<NotificationLogItem[]>([])
 
   const load = async () => {
     const s = await api.getSettings()
     setSettings(s)
     setGarminEmail(s.garmin.email || '')
     api.getLlmHealth().then(setLlmHealth).catch(() => {})
+    api.getNotificationsLog().then((r) => setNotifLog(r.notifications)).catch(() => {})
   }
 
   useEffect(() => {
@@ -63,10 +68,25 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
           think_model: settings.llm.think_model,
           timeout_seconds: settings.llm.timeout_seconds,
         },
+        notifications: {
+          enabled: settings.notifications.enabled,
+          ha_url: settings.notifications.ha_url,
+          ha_notify_service: settings.notifications.ha_notify_service,
+          app_url: settings.notifications.app_url,
+          morning_enabled: settings.notifications.morning_enabled,
+          morning_time: settings.notifications.morning_time,
+          evening_enabled: settings.notifications.evening_enabled,
+          evening_time: settings.notifications.evening_time,
+          post_training_enabled: settings.notifications.post_training_enabled,
+          post_commute_enabled: settings.notifications.post_commute_enabled,
+          poll_interval_min: settings.notifications.poll_interval_min,
+          ...(haToken ? { ha_token: haToken } : {}),
+        },
       })
       setSettings(updated)
       setIcuKey('')
       setStravaSecret('')
+      setHaToken('')
       setMsg('Settings saved locally to SQLite ✓')
       onDataChanged()
     } catch (e: any) {
@@ -153,6 +173,37 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
       window.location.href = url
     } catch (e: any) {
       setMsg(`Strava error: ${e.message}`)
+    }
+  }
+
+  const handleTestPush = async () => {
+    setBusy(true)
+    setMsg('Sending test push notification via Home Assistant...')
+    try {
+      await saveAll()
+      await api.sendTestNotification()
+      setMsg('Test notification sent to your phone ✓')
+      await load()
+    } catch (e: any) {
+      setMsg(`Notification error: ${e.message}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleTriggerJob = async (kind: 'morning' | 'evening' | 'poll') => {
+    setBusy(true)
+    setMsg(`Running ${kind} job (sync + AI briefing + HA push)...`)
+    try {
+      await saveAll()
+      await api.triggerNotificationJob(kind, true)
+      setMsg(`${kind[0].toUpperCase() + kind.slice(1)} job completed ✓`)
+      await load()
+      onDataChanged()
+    } catch (e: any) {
+      setMsg(`Trigger error: ${e.message}`)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -506,7 +557,238 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
         </div>
       </div>
 
-      {/* 3. Local llama.cpp Server Status */}
+      {/* 3. Briefings Scheduler & Home Assistant Push Notifications */}
+      <div className="card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Bell className="h-4 w-4 text-cyan-400" />
+            <div>
+              <h3 className="text-sm font-bold text-white">Automated Briefings &amp; Home Assistant Push Alerts</h3>
+              <p className="text-xs text-slate-400">
+                Text-only push notifications via your HA companion app (zero Garmin data stored in HA)
+              </p>
+            </div>
+          </div>
+          <label className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.notifications.enabled}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  notifications: { ...settings.notifications, enabled: e.target.checked },
+                })
+              }
+              className="accent-cyan-400"
+            />
+            Enable Scheduler &amp; Push
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+          <label className="text-slate-400">
+            Home Assistant URL
+            <input
+              value={settings.notifications.ha_url}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  notifications: { ...settings.notifications, ha_url: e.target.value },
+                })
+              }
+              placeholder="http://192.168.1.43:8123"
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white"
+            />
+          </label>
+          <label className="text-slate-400">
+            HA Long-Lived Token {settings.notifications.has_ha_token ? '(saved)' : ''}
+            <input
+              type="password"
+              value={haToken}
+              onChange={(e) => setHaToken(e.target.value)}
+              placeholder={settings.notifications.has_ha_token ? '••••••••••••' : 'Paste HA profile token'}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white"
+            />
+          </label>
+          <label className="text-slate-400">
+            HA Mobile Notify Service
+            <input
+              list="ha-notify-services"
+              value={settings.notifications.ha_notify_service}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  notifications: { ...settings.notifications, ha_notify_service: e.target.value },
+                })
+              }
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white"
+            />
+            <datalist id="ha-notify-services">
+              <option value="mobile_app_motorola_edge_60_pro" />
+              <option value="mobile_app_iphone_pro" />
+              <option value="mobile_app_tb336fu" />
+            </datalist>
+          </label>
+          <label className="text-slate-400">
+            VeloCoach Tap-to-Open URL
+            <input
+              value={settings.notifications.app_url}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  notifications: { ...settings.notifications, app_url: e.target.value },
+                })
+              }
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white"
+            />
+          </label>
+        </div>
+
+        {/* Schedule & Trigger Toggles */}
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+          <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 flex items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.notifications.morning_enabled}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    notifications: { ...settings.notifications, morning_enabled: e.target.checked },
+                  })
+                }
+                className="accent-cyan-400"
+              />
+              Morning
+            </label>
+            <input
+              type="time"
+              value={settings.notifications.morning_time}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  notifications: { ...settings.notifications, morning_time: e.target.value },
+                })
+              }
+              className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white tabular"
+            />
+          </div>
+
+          <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 flex items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.notifications.evening_enabled}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    notifications: { ...settings.notifications, evening_enabled: e.target.checked },
+                  })
+                }
+                className="accent-indigo-400"
+              />
+              Evening
+            </label>
+            <input
+              type="time"
+              value={settings.notifications.evening_time}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  notifications: { ...settings.notifications, evening_time: e.target.value },
+                })
+              }
+              className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white tabular"
+            />
+          </div>
+
+          <label className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 flex items-center gap-2 text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.notifications.post_training_enabled}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  notifications: { ...settings.notifications, post_training_enabled: e.target.checked },
+                })
+              }
+              className="accent-emerald-400"
+            />
+            Post-Ride: Training / Zwift
+          </label>
+
+          <label className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 flex items-center gap-2 text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.notifications.post_commute_enabled}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  notifications: { ...settings.notifications, post_commute_enabled: e.target.checked },
+                })
+              }
+              className="accent-amber-400"
+            />
+            Post-Ride: Commutes
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleTestPush}
+            disabled={busy}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+          >
+            <Send className="h-3.5 w-3.5" />
+            Send Test Push
+          </button>
+          <button
+            onClick={() => handleTriggerJob('morning')}
+            disabled={busy}
+            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+          >
+            Run Morning Now
+          </button>
+          <button
+            onClick={() => handleTriggerJob('evening')}
+            disabled={busy}
+            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+          >
+            Run Evening Now
+          </button>
+          <button
+            onClick={() => handleTriggerJob('poll')}
+            disabled={busy}
+            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+          >
+            Poll New Rides Now
+          </button>
+          <span className="ml-auto text-[11px] text-slate-500">
+            Auto-poll every {settings.notifications.poll_interval_min}m
+          </span>
+        </div>
+
+        {notifLog.length > 0 && (
+          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-1.5">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Recent Push Log
+            </div>
+            {notifLog.slice(0, 4).map((n) => (
+              <div key={n.id} className="flex items-center justify-between gap-2 text-xs">
+                <span className="truncate text-slate-300">
+                  <strong className={n.status === 'sent' ? 'text-emerald-300' : 'text-rose-300'}>
+                    [{n.status}]
+                  </strong>{' '}
+                  {n.title}
+                </span>
+                <span className="shrink-0 text-[10px] text-slate-500 tabular">{n.created_at.slice(0, 16)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 4. Local llama.cpp Server Status */}
       <div className="card p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">

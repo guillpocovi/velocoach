@@ -149,6 +149,57 @@ async def get_or_generate_morning_briefing(
     return {**saved, "cached": False}
 
 
+async def get_or_generate_evening_briefing(
+    db: Database,
+    context: dict[str, Any],
+    force: bool = False,
+) -> dict[str, Any]:
+    """Evening recap of today's rides + tomorrow's workout & commute preparation."""
+    today = context["today"]
+    today_rides = [r for r in context["recent_14_rides"] if r["date"] == today]
+    cache_key = f"evening_briefing:{today}:{len(today_rides)}:{sum(r['tss'] for r in today_rides)}"
+    if not force:
+        cached = db.get_cache(cache_key)
+        if cached:
+            return {**cached, "cached": True}
+
+    tomorrow_plan = (
+        context["upcoming_7d_plan"][1]
+        if len(context.get("upcoming_7d_plan") or []) > 1
+        else None
+    )
+    prompt = (
+        "Generate tonight's concise Evening Coaching Recap & Tomorrow Prep Briefing based on this athlete telemetry JSON.\n"
+        "Format with clean Markdown using these exact 4 short sections:\n"
+        "### Today's Recap\n(2 sentences summarizing what was ridden today—commutes, Zwift/outdoor, TSS—and how it shifted fatigue/TSB)\n"
+        "### Recovery & Sleep Tonight\n(Specific hydration, carbs/protein, or bedtime target to absorb today's load)\n"
+        "### Tomorrow's Focus\n(Preview tomorrow's planned workout/strength/rest from upcoming_7d_plan with key watt targets)\n"
+        "### Tomorrow's Commute Prep\n(Whether to prep the commuter bike for easy Z1/Z2 or consider skipping the bike commute to stay fresh)\n\n"
+        f"TODAY'S RIDES:\n{json.dumps(today_rides, indent=2)}\n\n"
+        f"TOMORROW'S PLAN:\n{json.dumps(tomorrow_plan, indent=2)}\n\n"
+        f"TELEMETRY JSON:\n{json.dumps(context, indent=2)}"
+    )
+    res = await call_llm(
+        db,
+        [
+            {"role": "system", "content": COACH_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        tier="coach",
+        temperature=0.55,
+        max_tokens=750,
+    )
+    saved = db.set_cache(
+        cache_key,
+        kind="evening_briefing",
+        model=res["model"],
+        content=res["content"],
+        reasoning_content=res["reasoning_content"],
+        metadata={"usage": res["usage"]},
+    )
+    return {**saved, "cached": False}
+
+
 async def get_or_generate_weekly_plan(
     db: Database,
     context: dict[str, Any],

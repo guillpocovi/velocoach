@@ -303,4 +303,23 @@ def test_ftp_detection_and_forecast(tmp_path: Path):
     assert len(db.list_ftp_history()) == 1
 
 
+def test_notification_formatting_and_dedup(tmp_path: Path):
+    from app.notifier import strip_markdown_for_push
+
+    cleaned = strip_markdown_for_push(
+        "# Morning Briefing\n### Form & Readiness\n**Readiness is 78/100** — keep commutes `<= 160W`.\n- Ride Sweet Spot tonight.",
+        max_len=140,
+    )
+    assert "**" not in cleaned
+    assert "`" not in cleaned
+    assert "Readiness is 78/100" in cleaned
+
+    db = Database(tmp_path / "notif.db")
+    assert not db.has_notification_ref("morning", "2026-12-19")
+    db.log_notification("morning", "Morning Briefing", "Body", ref_key="2026-12-19", status="sent")
+    assert db.has_notification_ref("morning", "2026-12-19")
+    assert len(db.list_notifications()) == 1
+
+
+
 

@@ -247,6 +247,7 @@ export interface DashboardPayload {
   recent_activities: Activity[]
   pmc: PmcPoint[]
   cached_briefing: AiCachedBlock | null
+  cached_evening_briefing: AiCachedBlock | null
   cached_weekly_plan: AiCachedBlock | null
   cached_ftp_analysis: AiCachedBlock | null
 }
@@ -344,6 +345,17 @@ export interface HistoryAnalytics {
   }
 }
 
+export interface NotificationLogItem {
+  id: number
+  kind: string
+  ref_key: string | null
+  title: string
+  message: string
+  status: string
+  error: string | null
+  created_at: string
+}
+
 export interface SettingsView {
   demo_mode: boolean
   athlete: Record<string, any>
@@ -365,5 +377,22 @@ export interface SettingsView {
     coach_model: string
     think_model: string
     timeout_seconds: number
+  }
+  notifications: {
+    enabled: boolean
+    ha_url: string
+    has_ha_token: boolean
+    ha_notify_service: string
+    app_url: string
+    morning_enabled: boolean
+    morning_time: string
+    evening_enabled: boolean
+    evening_time: string
+    post_training_enabled: boolean
+    post_commute_enabled: boolean
+    poll_interval_min: number
+    last_morning_date: string | null
+    last_evening_date: string | null
+    last_poll_at: string | null
   }
 }

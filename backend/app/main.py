@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+import asyncio
 import uuid
 from datetime import date, timedelta
 from pathlib import Path
@@ -28,8 +30,16 @@ from .llm_coach import (
     generate_activity_debrief,
     generate_ai_workout,
     generate_ftp_analysis,
+    get_or_generate_evening_briefing,
     get_or_generate_morning_briefing,
     get_or_generate_weekly_plan,
+)
+from .notifier import send_ha_push
+from .scheduler import (
+    run_activity_poll_job,
+    run_evening_briefing_job,
+    run_morning_briefing_job,
+    scheduler_loop,
 )
 from .physiology import (
     build_coach_context,
@@ -57,7 +67,20 @@ from .workouts import (
     validate_custom_segments,
 )
 
-app = FastAPI(title="VeloCoach AI", version="0.1.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = asyncio.create_task(scheduler_loop(db, _compute_full_state))
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+app = FastAPI(title="VeloCoach AI", version="0.2.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -173,6 +196,23 @@ def _safe_settings_view(settings: dict[str, Any]) -> dict[str, Any]:
             "think_model": settings["llm"].get("think_model", ""),
             "timeout_seconds": settings["llm"].get("timeout_seconds", 120),
         },
+        "notifications": {
+            "enabled": bool(settings["notifications"].get("enabled", False)),
+            "ha_url": settings["notifications"].get("ha_url", ""),
+            "has_ha_token": bool(settings["notifications"].get("ha_token")),
+            "ha_notify_service": settings["notifications"].get("ha_notify_service", "mobile_app_motorola_edge_60_pro"),
+            "app_url": settings["notifications"].get("app_url", "http://192.168.1.160:8090"),
+            "morning_enabled": bool(settings["notifications"].get("morning_enabled", True)),
+            "morning_time": settings["notifications"].get("morning_time", "06:45"),
+            "evening_enabled": bool(settings["notifications"].get("evening_enabled", True)),
+            "evening_time": settings["notifications"].get("evening_time", "20:30"),
+            "post_training_enabled": bool(settings["notifications"].get("post_training_enabled", True)),
+            "post_commute_enabled": bool(settings["notifications"].get("post_commute_enabled", True)),
+            "poll_interval_min": int(settings["notifications"].get("poll_interval_min", 15)),
+            "last_morning_date": settings["notifications"].get("last_morning_date"),
+            "last_evening_date": settings["notifications"].get("last_evening_date"),
+            "last_poll_at": settings["notifications"].get("last_poll_at"),
+        },
     }
     return safe
 
@@ -237,6 +277,7 @@ class SettingsPatchRequest(BaseModel):
     intervals: dict[str, Any] | None = None
     strava: dict[str, Any] | None = None
     llm: dict[str, Any] | None = None
+    notifications: dict[str, Any] | None = None
 
 
 # ---------- Core Endpoints ----------
@@ -257,6 +298,8 @@ def get_dashboard(days: int = Query(90, ge=14, le=365)) -> dict[str, Any]:
     state = _compute_full_state(days=days)
     latest_ride_date = state["context"]["recent_14_rides"][0]["date"] if state["context"]["recent_14_rides"] else "none"
     briefing_key = f"briefing:{state['context']['today']}:{latest_ride_date}:{state['readiness']['score']}"
+    today_rides = [r for r in state["context"]["recent_14_rides"] if r["date"] == state["context"]["today"]]
+    evening_key = f"evening_briefing:{state['context']['today']}:{len(today_rides)}:{sum(r['tss'] for r in today_rides)}"
     weekly_key = f"weekly_plan:{state['context']['today']}:{state['context']['current_form'].get('ctl_fitness')}"
     ftp_i = state["ftp_intelligence"]
     ftp_key = f"ftp_analysis:{state['context']['today']}:{ftp_i['set_ftp']}:{ftp_i['detected_ftp']}:{ftp_i['forecast_28d']}"
@@ -277,6 +320,7 @@ def get_dashboard(days: int = Query(90, ge=14, le=365)) -> dict[str, Any]:
         "recent_activities": state["activities"][:8],
         "pmc": state["pmc"],
         "cached_briefing": db.get_cache(briefing_key),
+        "cached_evening_briefing": db.get_cache(evening_key),
         "cached_weekly_plan": db.get_cache(weekly_key),
         "cached_ftp_analysis": db.get_cache(ftp_key),
     }
@@ -584,6 +628,51 @@ async def coach_briefing_api(force: bool = Query(False)) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=f"LLM briefing failed: {exc}") from exc
 
 
+@app.post("/api/coach/evening-briefing")
+async def coach_evening_briefing_api(force: bool = Query(False)) -> dict[str, Any]:
+    state = _compute_full_state(days=90)
+    try:
+        return await get_or_generate_evening_briefing(db, state["context"], force=force)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"LLM evening briefing failed: {exc}") from exc
+
+
+@app.get("/api/notifications/log")
+def get_notifications_log() -> dict[str, Any]:
+    return {"notifications": db.list_notifications(limit=25)}
+
+
+@app.post("/api/notifications/test")
+async def test_notification_api() -> dict[str, Any]:
+    try:
+        return await send_ha_push(
+            db,
+            kind="test",
+            title="🚴 VeloCoach AI Connected",
+            message="Push notifications via Home Assistant are live! Morning, Evening & Post-Ride alerts will land here.",
+            tab="today",
+            force=True,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/notifications/trigger/{kind}")
+async def trigger_notification_job_api(kind: str, send_push: bool = Query(True)) -> dict[str, Any]:
+    try:
+        if kind == "morning":
+            return await run_morning_briefing_job(db, _compute_full_state, send_push=send_push, force=True)
+        if kind == "evening":
+            return await run_evening_briefing_job(db, _compute_full_state, send_push=send_push, force=True)
+        if kind == "poll":
+            return await run_activity_poll_job(db, _compute_full_state, send_push=send_push)
+        raise HTTPException(status_code=400, detail="Unknown trigger kind; use morning, evening, or poll.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @app.post("/api/coach/weekly-plan")
 async def coach_weekly_plan_api(force: bool = Query(False)) -> dict[str, Any]:
     state = _compute_full_state(days=90)
@@ -663,12 +752,12 @@ def get_settings_api() -> dict[str, Any]:
 
 @app.patch("/api/settings")
 def patch_settings_api(req: SettingsPatchRequest) -> dict[str, Any]:
-    for section in ("athlete", "commute_rules", "intervals", "strava", "llm"):
+    for section in ("athlete", "commute_rules", "intervals", "strava", "llm", "notifications"):
         patch = getattr(req, section)
         if patch is not None:
             # Never overwrite stored secret with blank string if user left masked field empty
             cleaned = dict(patch)
-            for secret_k in ("api_key", "client_secret"):
+            for secret_k in ("api_key", "client_secret", "ha_token"):
                 if secret_k in cleaned and cleaned[secret_k] == "":
                     cleaned.pop(secret_k)
             db.update_setting(section, cleaned)

@@ -1,4 +1,4 @@
-import type { Activity, AiCachedBlock, ChatMessage, DashboardPayload, HistoryAnalytics, SettingsView, WorkoutItem } from './types'
+import type { Activity, AiCachedBlock, ChatMessage, DashboardPayload, HistoryAnalytics, NotificationLogItem, SettingsView, WorkoutItem } from './types'
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -76,6 +76,12 @@ export const api = {
 
   getBriefing: (force = false) =>
     apiFetch<AiCachedBlock>(`/api/coach/briefing?force=${force}`, { method: 'POST' }),
+  getEveningBriefing: (force = false) =>
+    apiFetch<AiCachedBlock>(`/api/coach/evening-briefing?force=${force}`, { method: 'POST' }),
+  getNotificationsLog: () => apiFetch<{ notifications: NotificationLogItem[] }>('/api/notifications/log'),
+  sendTestNotification: () => apiFetch<{ ok: boolean }>('/api/notifications/test', { method: 'POST' }),
+  triggerNotificationJob: (kind: 'morning' | 'evening' | 'poll', sendPush = true) =>
+    apiFetch<Record<string, any>>(`/api/notifications/trigger/${kind}?send_push=${sendPush}`, { method: 'POST' }),
   getWeeklyPlan: (force = false) =>
     apiFetch<AiCachedBlock>(`/api/coach/weekly-plan?force=${force}`, { method: 'POST' }),
   acceptFtp: (payload: { ftp_w: number; source?: string; note?: string; sync_to_intervals?: boolean }) =>
