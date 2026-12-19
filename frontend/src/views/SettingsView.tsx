@@ -74,12 +74,12 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
     }
   }
 
-  const handleIntervalsSync = async () => {
+  const handleIntervalsSync = async (days = 90) => {
     setBusy(true)
-    setMsg('Syncing 90 days from Intervals.icu...')
+    setMsg(`Syncing ${days} days from Intervals.icu...`)
     try {
       if (icuKey) await saveAll()
-      const res = await api.syncIntervals(90)
+      const res = await api.syncIntervals(days)
       setMsg(`Intervals.icu synced ${res.activities_synced} rides & ${res.wellness_days_synced} wellness days ✓`)
       await load()
       onDataChanged()
@@ -192,18 +192,27 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
               />
             </label>
           </div>
-          <div className="flex items-center justify-between pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <span className="text-[11px] text-slate-500">
               Last sync: {settings.intervals.last_sync ? settings.intervals.last_sync.slice(0, 16) : 'Never'}
             </span>
-            <button
-              onClick={handleIntervalsSync}
-              disabled={busy}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-cyan-300 hover:bg-slate-700 border border-slate-700"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Sync 90 Days
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => handleIntervalsSync(90)}
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-cyan-300 hover:bg-slate-700 border border-slate-700"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Sync 90d
+              </button>
+              <button
+                onClick={() => handleIntervalsSync(365)}
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 border border-slate-700"
+              >
+                Sync 1 Year
+              </button>
+            </div>
           </div>
         </div>
 

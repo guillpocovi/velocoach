@@ -220,6 +220,90 @@ export interface ChatMessage {
   created_at: string
 }
 
+export interface BubbleRide {
+  id: string
+  name: string
+  date: string
+  category: string
+  km: number
+  minutes: number
+  tss: number
+}
+
+export interface WeeklyVolumeBucket {
+  week_start: string
+  week_label: string
+  commute_km: number
+  zwift_km: number
+  outdoor_km: number
+  total_km: number
+  commute_hours: number
+  zwift_hours: number
+  outdoor_hours: number
+  total_hours: number
+  total_tss: number
+  elevation_m: number
+  ride_count: number
+  strength_count: number
+  days: BubbleRide[][]
+}
+
+export interface CommuteLegSummary {
+  count: number
+  avg_min: number | null
+  avg_speed_kmh: number | null
+  avg_watts: number | null
+  avg_hr: number | null
+}
+
+export interface CommuteTrendPoint {
+  id: string
+  date: string
+  leg: string
+  minutes: number
+  km: number
+  speed_kmh: number
+  avg_hr: number | null
+  np_w: number | null
+  if: number | null
+  ef: number | null
+}
+
+export interface HistoryAnalytics {
+  totals: {
+    rides: number
+    strength_sessions: number
+    total_km: number
+    total_hours: number
+    total_elevation_m: number
+    total_tss: number
+  }
+  weekly_series: WeeklyVolumeBucket[]
+  bubble_weeks: WeeklyVolumeBucket[]
+  commute_analytics: {
+    total_commutes: number
+    standard_commutes: number
+    total_km: number
+    total_hours: number
+    est_co2_saved_kg: number
+    avg_one_way_min: number | null
+    avg_speed_kmh: number | null
+    fastest: {
+      id: string
+      date: string
+      minutes: number
+      speed_kmh: number
+      km: number
+      leg: string
+    } | null
+    slowest_min: number | null
+    time_delta_recent_min: number | null
+    morning: CommuteLegSummary
+    evening: CommuteLegSummary
+    trend: CommuteTrendPoint[]
+  }
+}
+
 export interface SettingsView {
   demo_mode: boolean
   athlete: Record<string, any>

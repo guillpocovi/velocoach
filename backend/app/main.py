@@ -33,6 +33,7 @@ from .physiology import (
     build_coach_context,
     build_weekly_plan,
     compute_commute_analytics,
+    compute_history_analytics,
     compute_pmc_series,
     compute_progression_levels,
     compute_readiness,
@@ -278,11 +279,18 @@ def submit_checkin(req: CheckInRequest) -> dict[str, Any]:
 
 @app.get("/api/activities")
 def list_activities_api(
-    days: int = Query(90, ge=7, le=365),
+    days: int = Query(90, ge=7, le=730),
     category: str = Query("all"),
 ) -> dict[str, Any]:
-    items = db.list_activities(days=days, category=category)
+    items = db.list_activities(days=days, category=category, limit=1000)
     return {"activities": items, "count": len(items)}
+
+
+@app.get("/api/history")
+def get_history_api(days: int = Query(90, ge=14, le=730)) -> dict[str, Any]:
+    items = db.list_activities(days=days, category="all", limit=1500)
+    weeks = max(4, min(52, int(round(days / 7.0))))
+    return compute_history_analytics(items, weeks=weeks)
 
 
 @app.get("/api/activities/{activity_id:path}")
@@ -611,7 +619,7 @@ async def test_intervals_api(req: IntervalsTestRequest) -> dict[str, Any]:
 
 
 @app.post("/api/sync/intervals")
-async def run_intervals_sync(days: int = Query(90, ge=7, le=365)) -> dict[str, Any]:
+async def run_intervals_sync(days: int = Query(90, ge=7, le=730)) -> dict[str, Any]:
     try:
         return await sync_intervals(db, days=days)
     except ValueError as exc:

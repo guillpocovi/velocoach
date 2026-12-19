@@ -444,6 +444,231 @@ def compute_commute_analytics(
     }
 
 
+def compute_history_analytics(
+    activities: list[dict[str, Any]],
+    weeks: int = 12,
+) -> dict[str, Any]:
+    """
+    Strava-inspired historical overview + detailed Commute Time analytics:
+    - Weekly volume bars (km, hours, tss, elevation split by commute / zwift / outdoor)
+    - Strava-style Mon-Sun weekly bubble grid (most recent N weeks)
+    - Detailed one-way commute time stats (avg, median, fastest PR, morning vs evening split,
+      and chronological commute time/speed/EF trend series)
+    """
+    today = date.today()
+    # Align to Monday of the current week
+    curr_mon = today - timedelta(days=today.weekday())
+    first_mon = curr_mon - timedelta(weeks=weeks - 1)
+
+    # 1. Overall totals across the provided activity slice
+    cycling = [a for a in activities if a.get("category") != "strength"]
+    strength = [a for a in activities if a.get("category") == "strength"]
+    total_km = sum(float(a.get("distance_m") or 0) for a in cycling) / 1000.0
+    total_hours = sum(float(a.get("moving_time_s") or 0) for a in cycling) / 3600.0
+    total_elev = sum(float(a.get("elevation_m") or 0) for a in cycling)
+    total_tss = sum(float(a.get("tss") or 0) for a in activities)
+
+    # 2. Weekly buckets (chronological for charts + reverse for Strava bubble log)
+    week_map: dict[str, dict[str, Any]] = {}
+    for w_idx in range(weeks):
+        w_start = first_mon + timedelta(weeks=w_idx)
+        wk_key = w_start.isoformat()
+        week_map[wk_key] = {
+            "week_start": wk_key,
+            "week_label": w_start.strftime("%b %d"),
+            "commute_km": 0.0,
+            "zwift_km": 0.0,
+            "outdoor_km": 0.0,
+            "total_km": 0.0,
+            "commute_hours": 0.0,
+            "zwift_hours": 0.0,
+            "outdoor_hours": 0.0,
+            "total_hours": 0.0,
+            "total_tss": 0.0,
+            "elevation_m": 0.0,
+            "ride_count": 0,
+            "strength_count": 0,
+            "days": {d: [] for d in range(7)},  # 0=Mon..6=Sun
+        }
+
+    for act in activities:
+        try:
+            d = date.fromisoformat(act["date_key"])
+        except Exception:
+            continue
+        w_start = d - timedelta(days=d.weekday())
+        wk_key = w_start.isoformat()
+        if wk_key not in week_map:
+            continue
+        b = week_map[wk_key]
+        cat = act.get("category") or "training"
+        km = float(act.get("distance_m") or 0) / 1000.0
+        hrs = float(act.get("moving_time_s") or 0) / 3600.0
+        tss = float(act.get("tss") or 0)
+        elev = float(act.get("elevation_m") or 0)
+
+        b["total_tss"] += tss
+        if cat == "strength":
+            b["strength_count"] += 1
+        else:
+            b["ride_count"] += 1
+            b["total_km"] += km
+            b["total_hours"] += hrs
+            b["elevation_m"] += elev
+            if cat in ("commute", "commute_extended"):
+                b["commute_km"] += km
+                b["commute_hours"] += hrs
+            elif cat == "zwift":
+                b["zwift_km"] += km
+                b["zwift_hours"] += hrs
+            else:
+                b["outdoor_km"] += km
+                b["outdoor_hours"] += hrs
+
+        b["days"][d.weekday()].append(
+            {
+                "id": act["id"],
+                "name": act["name"],
+                "date": act["date_key"],
+                "category": cat,
+                "km": round(km, 1),
+                "minutes": round(hrs * 60),
+                "tss": round(tss),
+            }
+        )
+
+    weekly_series: list[dict[str, Any]] = []
+    for wk_key in sorted(week_map.keys()):
+        b = week_map[wk_key]
+        weekly_series.append(
+            {
+                "week_start": b["week_start"],
+                "week_label": b["week_label"],
+                "commute_km": round(b["commute_km"], 1),
+                "zwift_km": round(b["zwift_km"], 1),
+                "outdoor_km": round(b["outdoor_km"], 1),
+                "total_km": round(b["total_km"], 1),
+                "commute_hours": round(b["commute_hours"], 2),
+                "zwift_hours": round(b["zwift_hours"], 2),
+                "outdoor_hours": round(b["outdoor_hours"], 2),
+                "total_hours": round(b["total_hours"], 2),
+                "total_tss": round(b["total_tss"]),
+                "elevation_m": round(b["elevation_m"]),
+                "ride_count": b["ride_count"],
+                "strength_count": b["strength_count"],
+                "days": [b["days"][i] for i in range(7)],
+            }
+        )
+
+    # 3. Commute Time & Efficiency Deep Dive (standard commutes only for clean time comparison)
+    std_commutes = [
+        a for a in activities
+        if a.get("category") == "commute" and (a.get("moving_time_s") or 0) >= 300 and (a.get("distance_m") or 0) >= 1000
+    ]
+    all_commutes = [a for a in activities if a.get("category") in ("commute", "commute_extended")]
+
+    def _hour_of(act: dict[str, Any]) -> int:
+        s = act.get("start_date_local") or ""
+        try:
+            return int(s[11:13])
+        except Exception:
+            return 12
+
+    morning_c = [a for a in std_commutes if _hour_of(a) < 12]
+    evening_c = [a for a in std_commutes if _hour_of(a) >= 12]
+
+    def _leg_summary(items: list[dict[str, Any]]) -> dict[str, Any]:
+        if not items:
+            return {"count": 0, "avg_min": None, "avg_speed_kmh": None, "avg_watts": None, "avg_hr": None}
+        mins = [a["moving_time_s"] / 60.0 for a in items]
+        speeds = [(a["distance_m"] / 1000.0) / (a["moving_time_s"] / 3600.0) for a in items]
+        watts = [float(a["normalized_watts"] or a["avg_watts"]) for a in items if (a.get("normalized_watts") or a.get("avg_watts"))]
+        hrs = [float(a["avg_hr"]) for a in items if a.get("avg_hr")]
+        return {
+            "count": len(items),
+            "avg_min": round(mean(mins), 1),
+            "avg_speed_kmh": round(mean(speeds), 1),
+            "avg_watts": round(mean(watts)) if watts else None,
+            "avg_hr": round(mean(hrs)) if hrs else None,
+        }
+
+    commute_trend = []
+    for a in reversed(std_commutes):  # chronological
+        dur_min = a["moving_time_s"] / 60.0
+        km = a["distance_m"] / 1000.0
+        speed_kmh = km / (a["moving_time_s"] / 3600.0)
+        leg = "Morning" if _hour_of(a) < 12 else "Evening"
+        commute_trend.append(
+            {
+                "id": a["id"],
+                "date": a["date_key"],
+                "leg": leg,
+                "minutes": round(dur_min, 1),
+                "km": round(km, 1),
+                "speed_kmh": round(speed_kmh, 1),
+                "avg_hr": round(a["avg_hr"]) if a.get("avg_hr") else None,
+                "np_w": round(a["normalized_watts"]) if a.get("normalized_watts") else None,
+                "if": round(a["intensity_factor"], 2) if a.get("intensity_factor") else None,
+                "ef": round(a["efficiency_factor"], 2) if a.get("efficiency_factor") else None,
+            }
+        )
+
+    fastest = min(std_commutes, key=lambda a: a["moving_time_s"]) if std_commutes else None
+    slowest = max(std_commutes, key=lambda a: a["moving_time_s"]) if std_commutes else None
+    total_commute_km = sum(float(a.get("distance_m") or 0) for a in all_commutes) / 1000.0
+    total_commute_hours = sum(float(a.get("moving_time_s") or 0) for a in all_commutes) / 3600.0
+
+    # Compare recent 14 commutes vs previous 14 commutes to show improvement trend
+    recent_mins = [c["minutes"] for c in commute_trend[-14:]]
+    earlier_mins = [c["minutes"] for c in commute_trend[-28:-14]]
+    time_delta_min = (
+        round(mean(recent_mins) - mean(earlier_mins), 1)
+        if recent_mins and earlier_mins
+        else None
+    )
+
+    commute_summary = {
+        "total_commutes": len(all_commutes),
+        "standard_commutes": len(std_commutes),
+        "total_km": round(total_commute_km, 1),
+        "total_hours": round(total_commute_hours, 1),
+        "est_co2_saved_kg": round(total_commute_km * 0.17, 1),  # ~170g CO2/km average passenger car
+        "avg_one_way_min": round(mean([a["moving_time_s"] / 60.0 for a in std_commutes]), 1) if std_commutes else None,
+        "avg_speed_kmh": round(mean([(a["distance_m"] / 1000.0) / (a["moving_time_s"] / 3600.0) for a in std_commutes]), 1) if std_commutes else None,
+        "fastest": (
+            {
+                "id": fastest["id"],
+                "date": fastest["date_key"],
+                "minutes": round(fastest["moving_time_s"] / 60.0, 1),
+                "speed_kmh": round((fastest["distance_m"] / 1000.0) / (fastest["moving_time_s"] / 3600.0), 1),
+                "km": round(fastest["distance_m"] / 1000.0, 1),
+                "leg": "Morning" if _hour_of(fastest) < 12 else "Evening",
+            }
+            if fastest
+            else None
+        ),
+        "slowest_min": round(slowest["moving_time_s"] / 60.0, 1) if slowest else None,
+        "time_delta_recent_min": time_delta_min,
+        "morning": _leg_summary(morning_c),
+        "evening": _leg_summary(evening_c),
+        "trend": commute_trend[-60:],
+    }
+
+    return {
+        "totals": {
+            "rides": len(cycling),
+            "strength_sessions": len(strength),
+            "total_km": round(total_km, 1),
+            "total_hours": round(total_hours, 1),
+            "total_elevation_m": round(total_elev),
+            "total_tss": round(total_tss),
+        },
+        "weekly_series": weekly_series,
+        "bubble_weeks": list(reversed(weekly_series[-10:])),  # Most recent 10 weeks on top like Strava Training Log
+        "commute_analytics": commute_summary,
+    }
+
+
 def recommend_next_focus(
     readiness: dict[str, Any],
     progression: list[dict[str, Any]],

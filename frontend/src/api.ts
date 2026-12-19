@@ -1,4 +1,4 @@
-import type { Activity, AiCachedBlock, ChatMessage, DashboardPayload, SettingsView, WorkoutItem } from './types'
+import type { Activity, AiCachedBlock, ChatMessage, DashboardPayload, HistoryAnalytics, SettingsView, WorkoutItem } from './types'
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -28,6 +28,8 @@ export const api = {
 
   listActivities: (days = 90, category = 'all') =>
     apiFetch<{ activities: Activity[]; count: number }>(`/api/activities?days=${days}&category=${category}`),
+  getActivity: (id: string) => apiFetch<Activity>(`/api/activities/${encodeURIComponent(id)}`),
+  getHistory: (days = 90) => apiFetch<HistoryAnalytics>(`/api/history?days=${days}`),
   overrideCategory: (id: string, category: Activity['category']) =>
     apiFetch<Activity>(`/api/activities/${encodeURIComponent(id)}/category`, {
       method: 'PATCH',

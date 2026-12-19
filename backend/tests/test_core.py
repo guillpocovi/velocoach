@@ -219,3 +219,25 @@ def test_commute_advisory_and_weekly_planner(tmp_path: Path):
     assert "outdoor" in envs
     assert "strength" in envs
 
+
+def test_history_and_commute_time_analytics(tmp_path: Path):
+    import app.main as main_mod
+
+    main_mod.db = Database(tmp_path / "hist.db")
+    seed_demo_data(main_mod.db, days=90)
+    client = TestClient(main_mod.app)
+
+    r = client.get("/api/history?days=90")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["totals"]["total_km"] > 500
+    assert len(body["weekly_series"]) >= 12
+    assert len(body["bubble_weeks"]) == 10
+    ca = body["commute_analytics"]
+    assert ca["total_commutes"] > 50
+    assert ca["avg_one_way_min"] is not None and 20 < ca["avg_one_way_min"] < 40
+    assert ca["fastest"]["minutes"] <= ca["avg_one_way_min"]
+    assert ca["morning"]["count"] > 20 and ca["evening"]["count"] > 20
+    assert len(ca["trend"]) > 20
+
+
