@@ -23,6 +23,8 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
   const [stravaSecret, setStravaSecret] = useState('')
   const [garminEmail, setGarminEmail] = useState('')
   const [garminPassword, setGarminPassword] = useState('')
+  const [garminMfaSession, setGarminMfaSession] = useState<string | null>(null)
+  const [garminMfaCode, setGarminMfaCode] = useState('')
 
   const load = async () => {
     const s = await api.getSettings()
@@ -96,10 +98,34 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
     try {
       const res = await api.loginGarmin(garminEmail, garminPassword)
       setGarminPassword('')
-      setMsg(`Connected Garmin Connect (${res.name}) locally ✓ — run Sync Wellness to pull health data.`)
-      await load()
+      if (res.needs_mfa && res.mfa_session_id) {
+        setGarminMfaSession(res.mfa_session_id)
+        setGarminMfaCode('')
+        setMsg(res.message || 'Garmin sent a 6-digit verification code to your email. Enter it below.')
+      } else {
+        setGarminMfaSession(null)
+        setMsg(`Connected Garmin Connect (${res.name}) locally ✓ — click Sync Health to pull wellness data.`)
+        await load()
+      }
     } catch (e: any) {
       setMsg(`Garmin login error: ${e.message}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleGarminMfa = async () => {
+    if (!garminMfaSession || !garminMfaCode.trim()) return
+    setBusy(true)
+    setMsg('Verifying Garmin MFA code...')
+    try {
+      const res = await api.submitGarminMfa(garminMfaSession, garminMfaCode.trim())
+      setGarminMfaSession(null)
+      setGarminMfaCode('')
+      setMsg(`Connected Garmin Connect (${res.name}) locally ✓ — click Sync Health (21d) to pull your data!`)
+      await load()
+    } catch (e: any) {
+      setMsg(`Garmin code error: ${e.message}`)
     } finally {
       setBusy(false)
     }
@@ -253,6 +279,42 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
               />
             </label>
           </div>
+          {garminMfaSession && (
+            <div className="rounded-xl border border-cyan-500/45 bg-cyan-950/30 p-3 space-y-2">
+              <div className="text-xs font-semibold text-cyan-200">
+                Enter the 6-digit Garmin verification code from your email
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={garminMfaCode}
+                  onChange={(e) => setGarminMfaCode(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleGarminMfa()}
+                  placeholder="123456"
+                  className="w-36 rounded-lg border border-cyan-500/50 bg-slate-950 px-3 py-1.5 text-sm font-bold tracking-widest text-white tabular"
+                />
+                <button
+                  onClick={handleGarminMfa}
+                  disabled={busy || !garminMfaCode.trim()}
+                  className="rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40"
+                >
+                  Verify Code &amp; Connect
+                </button>
+                <button
+                  onClick={() => {
+                    setGarminMfaSession(null)
+                    setGarminMfaCode('')
+                  }}
+                  className="rounded-lg px-2.5 py-1.5 text-xs text-slate-400 hover:text-white"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between pt-1">
             <button
               onClick={handleGarminLogin}

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
+import time
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -9,43 +11,103 @@ from typing import Any
 from .config import get_data_dir
 from .db import Database, now_iso
 
+# Short-lived in-memory MFA session store: session_id -> (expires_epoch, email, client_state)
+_PENDING_MFA: dict[str, tuple[float, str, dict[str, Any]]] = {}
+_MFA_TTL_SECONDS = 600
+
 
 def _token_dir() -> Path:
     d = get_data_dir() / "garmin_tokens"
-    d.mkdir(parents=True, exist_ok=True)
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
     return d
 
 
-def _connect_garmin_sync(email: str | None = None, password: str | None = None) -> Any:
+def _prune_expired_mfa() -> None:
+    now = time.time()
+    expired = [k for k, (exp, _, _) in _PENDING_MFA.items() if exp < now]
+    for k in expired:
+        _PENDING_MFA.pop(k, None)
+
+
+def _connect_garmin_from_tokens() -> Any:
     """
-    Connect directly to Garmin Connect using local OAuth tokens stored strictly
-    inside VeloCoach's own data/garmin_tokens/ directory (zero Home Assistant involvement).
+    Reconnect directly to Garmin Connect using persistent local OAuth tokens stored
+    strictly inside VeloCoach's own data/garmin_tokens/ directory (zero Home Assistant).
     """
     from garminconnect import Garmin
 
     tok_dir = _token_dir()
-    token_files = list(tok_dir.glob("*.json"))
-
-    if token_files and not password:
-        client = Garmin()
-        client.login(str(tok_dir))
-        return client
-
-    if not email or not password:
-        raise ValueError("Garmin email and password are required for initial token login.")
-
-    client = Garmin(email=email, password=password)
-    client.login()
-    client.garth.dump(str(tok_dir))
+    if not any(tok_dir.iterdir()):
+        raise ValueError("Garmin Connect is not authenticated yet. Authenticate in Settings first.")
+    client = Garmin()
+    client.login(str(tok_dir))
     return client
 
 
 async def login_garmin(db: Database, email: str, password: str) -> dict[str, Any]:
+    """
+    Step 1 of Garmin Connect login (supports email/app 2FA via return_on_mfa=True).
+    """
+    from garminconnect import Garmin
+
+    def _do() -> tuple[str | None, Any, str]:
+        client = Garmin(email=email, password=password, return_on_mfa=True)
+        status, state = client.login()
+        if status == "needs_mfa":
+            return "needs_mfa", state, ""
+        client.client.dump(str(_token_dir()))
+        return None, None, client.get_full_name() or email
+
+    status, client_state, full_name = await asyncio.to_thread(_do)
+    _prune_expired_mfa()
+
+    if status == "needs_mfa":
+        session_id = secrets.token_urlsafe(16)
+        _PENDING_MFA[session_id] = (time.time() + _MFA_TTL_SECONDS, email, client_state)
+        db.update_setting("garmin", {"email": email})
+        return {
+            "ok": True,
+            "needs_mfa": True,
+            "mfa_session_id": session_id,
+            "message": "Garmin emailed you a verification code. Paste the code below to finish connecting.",
+        }
+
+    db.update_setting(
+        "garmin",
+        {
+            "enabled": True,
+            "email": email,
+            "connected": True,
+            "last_sync": now_iso(),
+        },
+    )
+    return {"ok": True, "needs_mfa": False, "name": full_name, "token_storage": "local_db_dir"}
+
+
+async def complete_garmin_mfa(db: Database, mfa_session_id: str, mfa_code: str) -> dict[str, Any]:
+    """
+    Step 2 of Garmin Connect login: submit the emailed verification code and persist local tokens.
+    """
+    from garminconnect import Garmin
+
+    _prune_expired_mfa()
+    entry = _PENDING_MFA.get(mfa_session_id)
+    if not entry:
+        raise ValueError("MFA session expired or not found. Click 'Authenticate Local Token' again.")
+    _, email, client_state = entry
+    code = mfa_code.strip().replace(" ", "")
+    if not code:
+        raise ValueError("Please enter the verification code from Garmin.")
+
     def _do() -> str:
-        client = _connect_garmin_sync(email=email, password=password)
+        client = Garmin()
+        client.resume_login(client_state, code)
+        client.client.dump(str(_token_dir()))
         return client.get_full_name() or email
 
     full_name = await asyncio.to_thread(_do)
+    _PENDING_MFA.pop(mfa_session_id, None)
+
     db.update_setting(
         "garmin",
         {
@@ -64,7 +126,7 @@ async def sync_garmin_wellness(db: Database, days: int = 21) -> dict[str, Any]:
     HRV, Resting HR, Training Readiness) directly into VeloCoach's local SQLite DB.
     """
     def _do() -> list[dict[str, Any]]:
-        client = _connect_garmin_sync()
+        client = _connect_garmin_from_tokens()
         results: list[dict[str, Any]] = []
         today = date.today()
         for offset in range(days):

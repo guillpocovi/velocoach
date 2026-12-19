@@ -15,7 +15,7 @@ from .commute_classifier import classify_activity
 from .config import REPO_ROOT
 from .db import Database, now_iso
 from .demo_seed import seed_demo_data
-from .garmin_client import login_garmin, sync_garmin_wellness
+from .garmin_client import complete_garmin_mfa, login_garmin, sync_garmin_wellness
 from .intervals_client import (
     push_workout_to_intervals,
     sync_intervals,
@@ -208,6 +208,11 @@ class IntervalsTestRequest(BaseModel):
 class GarminLoginRequest(BaseModel):
     email: str
     password: str
+
+
+class GarminMfaRequest(BaseModel):
+    mfa_session_id: str
+    mfa_code: str
 
 
 class SettingsPatchRequest(BaseModel):
@@ -634,6 +639,14 @@ async def garmin_login_api(req: GarminLoginRequest) -> dict[str, Any]:
         return await login_garmin(db, req.email.strip(), req.password)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Garmin login failed: {exc}") from exc
+
+
+@app.post("/api/sync/garmin/mfa")
+async def garmin_mfa_api(req: GarminMfaRequest) -> dict[str, Any]:
+    try:
+        return await complete_garmin_mfa(db, req.mfa_session_id.strip(), req.mfa_code.strip())
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Garmin MFA verification failed: {exc}") from exc
 
 
 @app.post("/api/sync/garmin")

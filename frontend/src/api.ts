@@ -105,9 +105,17 @@ export const api = {
       { method: 'POST' },
     ),
   loginGarmin: (email: string, password: string) =>
-    apiFetch<{ ok: boolean; name?: string }>('/api/sync/garmin/login', {
+    apiFetch<{ ok: boolean; needs_mfa?: boolean; mfa_session_id?: string; message?: string; name?: string }>(
+      '/api/sync/garmin/login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      },
+    ),
+  submitGarminMfa: (mfa_session_id: string, mfa_code: string) =>
+    apiFetch<{ ok: boolean; name?: string }>('/api/sync/garmin/mfa', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ mfa_session_id, mfa_code }),
     }),
   syncGarmin: (days = 21) =>
     apiFetch<{ ok: boolean; wellness_days_synced: number }>(`/api/sync/garmin?days=${days}`, {
