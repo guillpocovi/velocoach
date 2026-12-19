@@ -134,6 +134,17 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     model TEXT,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS ftp_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    date_key TEXT NOT NULL,
+    ftp_w INTEGER NOT NULL,
+    source TEXT NOT NULL DEFAULT 'manual',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ftp_history_date ON ftp_history(date_key ASC);
 """
 
 
@@ -546,3 +557,20 @@ class Database:
     def clear_chat(self) -> None:
         with self.connect() as conn:
             conn.execute("DELETE FROM chat_messages")
+
+    def add_ftp_entry(self, date_key: str, ftp_w: int, source: str = "manual", note: str = "") -> dict[str, Any]:
+        ts = now_iso()
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO ftp_history (date_key, ftp_w, source, note, created_at) VALUES (?, ?, ?, ?, ?)",
+                (date_key, int(round(ftp_w)), source, note, ts),
+            )
+            rid = cur.lastrowid
+        return {"id": rid, "date_key": date_key, "ftp_w": int(round(ftp_w)), "source": source, "note": note, "created_at": ts}
+
+    def list_ftp_history(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM ftp_history ORDER BY date_key ASC, id ASC LIMIT ?", (limit,)
+            ).fetchall()
+            return [dict(r) for r in rows]

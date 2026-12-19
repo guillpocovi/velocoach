@@ -193,6 +193,44 @@ export interface AiCachedBlock {
   cached?: boolean
 }
 
+export interface FtpChartPoint {
+  date: string
+  set_ftp: number | null
+  eftp: number | null
+  forecast_ftp: number | null
+  cp?: number
+  w_prime_kj?: number
+  is_forecast?: boolean
+}
+
+export interface FtpIntelligence {
+  set_ftp: number
+  set_w_per_kg: number
+  detected_ftp: number
+  detected_w_per_kg: number
+  delta_w: number
+  delta_pct: number
+  peak_ftp: number
+  latest_cp: number | null
+  w_prime_kj: number | null
+  ef_delta_pct: number
+  power_rides_42d: number
+  confidence: 'high' | 'medium' | 'low'
+  source_detail: string
+  verdict: 'recalibrate_down' | 'upgrade_ready' | 'on_target'
+  verdict_label: string
+  verdict_summary: string
+  forecast_28d: number
+  forecast_28d_w_per_kg: number
+  forecast_28d_range: [number, number]
+  forecast_56d: number
+  forecast_56d_w_per_kg: number
+  projected_ctl_28d: number
+  levers: string[]
+  chart_series: FtpChartPoint[]
+  logged_milestones: { id: number; date_key: string; ftp_w: number; source: string; note: string }[]
+}
+
 export interface DashboardPayload {
   demo_mode: boolean
   athlete: Record<string, any>
@@ -205,10 +243,12 @@ export interface DashboardPayload {
   recommended_workout: WorkoutItem
   planned_workouts: WorkoutItem[]
   weekly_plan: WeeklyPlanDay[]
+  ftp_intelligence: FtpIntelligence
   recent_activities: Activity[]
   pmc: PmcPoint[]
   cached_briefing: AiCachedBlock | null
   cached_weekly_plan: AiCachedBlock | null
+  cached_ftp_analysis: AiCachedBlock | null
 }
 
 export interface ChatMessage {

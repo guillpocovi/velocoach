@@ -22,6 +22,7 @@ import { api } from '../api'
 import type { AiCachedBlock, DashboardPayload, WeeklyPlanDay, WorkoutItem } from '../types'
 import { MarkdownBlock } from '../components/MarkdownBlock'
 import { WorkoutChart } from '../components/WorkoutChart'
+import { FtpIntelligenceCard } from '../components/FtpIntelligenceCard'
 
 const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
 
@@ -436,7 +437,17 @@ export const TrainingView: React.FC<{
         )}
       </div>
 
-      {/* 2. Progression Levels (TrainerRoad Style) */}
+      {/* 2. AI FTP Detection & 28-Day Forecast (Compact TrainerRoad Style) */}
+      {data.ftp_intelligence && (
+        <FtpIntelligenceCard
+          ftp={data.ftp_intelligence}
+          cachedAnalysis={data.cached_ftp_analysis}
+          showChart={false}
+          onAccepted={onRefresh}
+        />
+      )}
+
+      {/* 3. Progression Levels (TrainerRoad Style) */}
       <div className="card p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>

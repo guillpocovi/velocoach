@@ -241,3 +241,66 @@ def test_history_and_commute_time_analytics(tmp_path: Path):
     assert len(ca["trend"]) > 20
 
 
+def test_ftp_detection_and_forecast(tmp_path: Path):
+    import json
+    import app.main as main_mod
+
+    db = Database(tmp_path / "ftp.db")
+    db.update_setting("demo_mode", False)
+    db.update_setting("athlete", {"ftp": 242, "weight_kg": 74.0})
+    # Seed 3 realistic Intervals.icu activities where rolling eFTP drifted down from 230 -> 208
+    for idx, (days_ago, r_ftp, ef) in enumerate([(90, 230, 1.29), (30, 212, 1.30), (5, 208, 1.32)]):
+        dk = (date.today() - timedelta(days=days_ago)).isoformat()
+        db.upsert_activity(
+            {
+                "id": f"icu:ftp-{idx}",
+                "external_id": f"ftp-{idx}",
+                "source": "GARMIN_CONNECT",
+                "start_date_local": f"{dk}T09:00:00",
+                "date_key": dk,
+                "name": "Road Ride",
+                "activity_type": "Ride",
+                "category": "training",
+                "category_auto": "training",
+                "category_override": 0,
+                "classification_reason": "test",
+                "classification_confidence": 0.9,
+                "trainer": 0,
+                "distance_m": 42000,
+                "moving_time_s": 5400,
+                "elapsed_time_s": 5500,
+                "elevation_m": 320,
+                "avg_watts": 170,
+                "normalized_watts": 182,
+                "avg_hr": 138,
+                "tss": 85,
+                "intensity_factor": 0.75,
+                "efficiency_factor": ef,
+                "strava_status": "pending_review",
+                "raw_json": json.dumps(
+                    {"icu_ftp": 242, "icu_rolling_ftp": r_ftp, "icu_pm_cp": r_ftp - 15, "icu_pm_w_prime": 14200}
+                ),
+                "is_demo": 0,
+            }
+        )
+    main_mod.db = db
+    client = TestClient(main_mod.app)
+
+    dash = client.get("/api/dashboard").json()
+    fi = dash["ftp_intelligence"]
+    assert fi["set_ftp"] == 242
+    assert 202 <= fi["detected_ftp"] <= 216
+    assert fi["verdict"] == "recalibrate_down"
+    assert fi["peak_ftp"] == 242
+    assert fi["forecast_28d"] > fi["detected_ftp"]
+    assert fi["forecast_56d"] >= fi["forecast_28d"]
+    assert fi["w_prime_kj"] == 14.2
+
+    # Accept detected FTP -> verdict becomes on_target and ftp_history records it
+    acc = client.post("/api/ftp/accept", json={"ftp_w": fi["detected_ftp"], "sync_to_intervals": False})
+    assert acc.status_code == 200
+    assert acc.json()["ftp_intelligence"]["verdict"] == "on_target"
+    assert len(db.list_ftp_history()) == 1
+
+
+

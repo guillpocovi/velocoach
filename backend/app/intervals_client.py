@@ -264,3 +264,12 @@ async def push_workout_to_intervals(
         resp = await client.post(url, auth=_auth(api_key), json=payload)
         resp.raise_for_status()
         return resp.json()
+
+
+async def update_intervals_ftp(athlete_id: str, api_key: str, ftp_w: int) -> dict[str, Any]:
+    """Update Ride FTP in Intervals.icu sport settings."""
+    url = f"{BASE_URL}/athlete/{athlete_id}/sport-settings/Ride"
+    async with httpx.AsyncClient(timeout=20) as client:
+        resp = await client.put(url, auth=_auth(api_key), json={"ftp": int(round(ftp_w))})
+        resp.raise_for_status()
+        return resp.json()

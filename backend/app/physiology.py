@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 from datetime import date, datetime, timedelta
 from statistics import mean, pstdev
@@ -669,6 +670,260 @@ def compute_history_analytics(
     }
 
 
+def compute_ftp_intelligence(
+    settings: dict[str, Any],
+    activities: list[dict[str, Any]],
+    pmc_series: list[dict[str, Any]],
+    ftp_history_rows: list[dict[str, Any]],
+    weekly_plan: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """
+    TrainerRoad-inspired AI FTP Detection, Historical FTP Tracking & 28d/56d Forecast.
+    Combines Intervals.icu rolling eFTP (icu_rolling_ftp), Critical Power (icu_pm_cp),
+    W' anaerobic reserve, sub-maximal Aerobic Efficiency (EF) trend, and rebuild/ramp physiology.
+    """
+    athlete = settings["athlete"]
+    set_ftp = int(round(float(athlete.get("ftp") or 250)))
+    weight_kg = max(40.0, float(athlete.get("weight_kg") or 74.0))
+    today = date.today()
+
+    # 1. Extract chronological FTP / eFTP / CP / W' points from activities & ftp_history
+    by_date: dict[str, dict[str, Any]] = {}
+    ef_points: list[tuple[str, float]] = []
+    peak_eftp_seen = set_ftp
+    latest_rolling_eftp: float | None = None
+    latest_rolling_date: str | None = None
+    latest_cp: float | None = None
+    latest_w_prime_kj: float | None = None
+    power_rides_42d = 0
+
+    for act in sorted(activities, key=lambda a: a["start_date_local"]):
+        if act.get("category") == "strength":
+            continue
+        dk = act["date_key"]
+        raw = {}
+        if act.get("raw_json"):
+            try:
+                raw = json.loads(act["raw_json"])
+            except Exception:
+                raw = {}
+
+        icu_ftp = raw.get("icu_ftp")
+        rolling_ftp = raw.get("icu_rolling_ftp") or raw.get("icu_eftp")
+        pm_cp = raw.get("icu_pm_cp") or raw.get("icu_pm_ftp")
+        w_prime = raw.get("icu_pm_w_prime")
+        ef = act.get("efficiency_factor") or raw.get("icu_efficiency_factor")
+        np_w = act.get("normalized_watts") or act.get("avg_watts")
+
+        try:
+            age_d = (today - date.fromisoformat(dk)).days
+        except Exception:
+            age_d = 999
+
+        if np_w and age_d <= 42:
+            power_rides_42d += 1
+
+        if ef and float(ef) > 0.5:
+            ef_points.append((dk, float(ef)))
+
+        # Demo-mode / non-Intervals fallback: estimate rolling eFTP from solid efforts (>=20 min)
+        if rolling_ftp is None and np_w and (act.get("moving_time_s") or 0) >= 1200:
+            if_val = float(act.get("intensity_factor") or 0)
+            if if_val >= 0.78:
+                rolling_ftp = round(float(np_w) / max(0.84, min(1.02, if_val)))
+
+        if rolling_ftp is not None:
+            rf = float(rolling_ftp)
+            peak_eftp_seen = max(peak_eftp_seen, int(round(rf)))
+            latest_rolling_eftp = rf
+            latest_rolling_date = dk
+        if icu_ftp is not None:
+            peak_eftp_seen = max(peak_eftp_seen, int(round(float(icu_ftp))))
+        if pm_cp is not None:
+            latest_cp = float(pm_cp)
+        if w_prime is not None:
+            latest_w_prime_kj = round(float(w_prime) / 1000.0, 1)
+
+        if any(x is not None for x in (icu_ftp, rolling_ftp, pm_cp)):
+            entry = by_date.setdefault(dk, {"date": dk})
+            if icu_ftp is not None:
+                entry["set_ftp"] = int(round(float(icu_ftp)))
+            if rolling_ftp is not None:
+                entry["eftp"] = int(round(float(rolling_ftp)))
+            if pm_cp is not None:
+                entry["cp"] = int(round(float(pm_cp)))
+            if w_prime is not None:
+                entry["w_prime_kj"] = round(float(w_prime) / 1000.0, 1)
+
+    for fh in ftp_history_rows:
+        dk = fh["date_key"]
+        entry = by_date.setdefault(dk, {"date": dk})
+        entry["set_ftp"] = int(fh["ftp_w"])
+        peak_eftp_seen = max(peak_eftp_seen, int(fh["ftp_w"]))
+
+    # Ensure today's Set FTP appears at the end of historical series
+    today_str = today.isoformat()
+    today_entry = by_date.setdefault(today_str, {"date": today_str})
+    today_entry["set_ftp"] = set_ftp
+
+    # 2. Sub-maximal Aerobic Efficiency (EF) drift check (last 30d vs prior 60d)
+    ef_recent = [v for dk, v in ef_points if (today - date.fromisoformat(dk)).days <= 30]
+    ef_prior = [v for dk, v in ef_points if 30 < (today - date.fromisoformat(dk)).days <= 120]
+    ef_delta_pct = 0.0
+    if len(ef_recent) >= 2 and len(ef_prior) >= 2:
+        ef_delta_pct = ((mean(ef_recent) - mean(ef_prior)) / max(mean(ef_prior), 0.5)) * 100.0
+
+    # 3. Compute Live Detected eFTP
+    if latest_rolling_eftp is not None:
+        # Gentle sub-max EF nudge capped at +/- 3% so steady base gains show up before an all-out test
+        ef_nudge = max(-0.025, min(0.03, (ef_delta_pct / 100.0) * 0.45))
+        detected_ftp = int(round(latest_rolling_eftp * (1.0 + ef_nudge)))
+        source_detail = (
+            f"Intervals.icu rolling eFTP ({round(latest_rolling_eftp)} W on {latest_rolling_date})"
+            + (f" + {ef_delta_pct:+.1f}% EF efficiency trend" if abs(ef_delta_pct) >= 1.5 else "")
+        )
+    elif latest_cp is not None:
+        detected_ftp = int(round(latest_cp * 1.02))
+        source_detail = f"Power-model Critical Power ({round(latest_cp)} W)"
+    else:
+        detected_ftp = set_ftp
+        source_detail = "Using configured FTP (sync more power rides to calibrate eFTP)"
+
+    today_entry["eftp"] = detected_ftp
+
+    delta_w = detected_ftp - set_ftp
+    delta_pct = round((delta_w / max(set_ftp, 1)) * 100.0, 1)
+
+    if power_rides_42d >= 4 and latest_rolling_eftp is not None:
+        confidence = "high"
+    elif power_rides_42d >= 1 and latest_rolling_eftp is not None:
+        confidence = "medium"
+    else:
+        confidence = "low"
+
+    if delta_w <= -8:
+        verdict = "recalibrate_down"
+        verdict_label = "Recalibrate FTP Recommended"
+        verdict_summary = (
+            f"Your detected eFTP ({detected_ftp} W) is {abs(delta_w)} W below your current Set FTP ({set_ftp} W). "
+            f"Accepting {detected_ftp} W prevents Sweet Spot sessions from feeling like all-out Threshold while you rebuild."
+        )
+    elif delta_w >= 5:
+        verdict = "upgrade_ready"
+        verdict_label = "FTP Gain Detected"
+        verdict_summary = (
+            f"Your recent power curve and efficiency support +{delta_w} W ({delta_pct:+.1f}%). "
+            f"Accept {detected_ftp} W to keep your Zwift intervals progressing."
+        )
+    else:
+        verdict = "on_target"
+        verdict_label = "FTP Dialed In"
+        verdict_summary = (
+            f"Set FTP ({set_ftp} W) aligns closely with detected eFTP ({detected_ftp} W, {delta_w:+d} W). Keep stacking consistency."
+        )
+
+    # 4. 28-Day & 56-Day FTP Prediction (Physiological Rebuild + Ramp Model)
+    latest_ctl = float(pmc_series[-1]["ctl"]) if pmc_series else 20.0
+    planned_weekly_tss = (
+        sum(float(d.get("planned_tss") or 0) for d in weekly_plan)
+        if weekly_plan
+        else max(240.0, latest_ctl * 7.5)
+    )
+    # Effective weekly load gain (how much stimulus above current CTL maintenance)
+    target_ctl_28d = latest_ctl + ((planned_weekly_tss / 7.0) - latest_ctl) * (1.0 - math.exp(-28.0 / 42.0))
+    ctl_gain_28d = max(0.0, target_ctl_28d - latest_ctl)
+
+    # Muscle-memory rebuild factor: regaining previous peak FTP happens faster than setting a brand-new all-time high
+    headroom_to_peak = max(0, peak_eftp_seen - detected_ftp)
+    is_rebuilding = headroom_to_peak >= 8
+
+    # Base 28-day % gain: 1.2%–4.5% when rebuilding from low CTL, 0.8%–2.4% at high CTL
+    base_rate_28d = 0.012 + min(0.022, ctl_gain_28d * 0.0012)
+    if is_rebuilding:
+        rebuild_bonus = min(0.028, (headroom_to_peak / max(detected_ftp, 1)) * 0.28)
+        gain_pct_28d = min(0.055, base_rate_28d + rebuild_bonus)
+    else:
+        gain_pct_28d = min(0.028, base_rate_28d)
+
+    # Slight dampening if planned weekly TSS is very low (<160)
+    if planned_weekly_tss < 160:
+        gain_pct_28d *= 0.45
+
+    forecast_28d = int(round(detected_ftp * (1.0 + gain_pct_28d)))
+    forecast_56d = int(round(detected_ftp * (1.0 + gain_pct_28d * 1.78)))
+    forecast_28d_low = int(round(detected_ftp * (1.0 + gain_pct_28d * 0.55)))
+    forecast_28d_high = int(round(detected_ftp * (1.0 + gain_pct_28d * 1.35)))
+
+    # Build combined chart series: historical points + 8 weekly forecast projection points
+    hist_points = [by_date[k] for k in sorted(by_date.keys())]
+    # Carry forward set_ftp smoothly so line is continuous
+    last_set = set_ftp
+    for pt in hist_points:
+        if "set_ftp" in pt:
+            last_set = pt["set_ftp"]
+        else:
+            pt["set_ftp"] = last_set
+        pt["forecast_ftp"] = None
+
+    # Anchor forecast at today's detected_ftp
+    if hist_points:
+        hist_points[-1]["forecast_ftp"] = detected_ftp
+
+    forecast_points: list[dict[str, Any]] = []
+    for wk in range(1, 9):
+        fd = (today + timedelta(days=wk * 7)).isoformat()
+        frac = wk / 8.0
+        # Smooth concave adaptation curve
+        proj = int(round(detected_ftp + (forecast_56d - detected_ftp) * (frac ** 0.85)))
+        forecast_points.append(
+            {
+                "date": fd,
+                "set_ftp": None,
+                "eftp": None,
+                "forecast_ftp": proj,
+                "is_forecast": True,
+            }
+        )
+
+    levers = [
+        f"Planned weekly stimulus (~{round(planned_weekly_tss)} TSS/wk) lifts Fitness (CTL) from {latest_ctl:.0f} → ~{target_ctl_28d:.0f} over 28 days.",
+        (
+            f"Rebuild advantage: you previously held {peak_eftp_seen} W — aerobic muscle memory accelerates your return toward {forecast_56d} W."
+            if is_rebuilding
+            else f"Near peak ceiling ({peak_eftp_seen} W) — steady Sweet Spot + Threshold progression will unlock new watts."
+        ),
+        "Keep weekday commutes ≤ 68% FTP (Z1/Z2) so both weekly Zwift quality sessions hit full target power.",
+    ]
+
+    return {
+        "set_ftp": set_ftp,
+        "set_w_per_kg": round(set_ftp / weight_kg, 2),
+        "detected_ftp": detected_ftp,
+        "detected_w_per_kg": round(detected_ftp / weight_kg, 2),
+        "delta_w": delta_w,
+        "delta_pct": delta_pct,
+        "peak_ftp": peak_eftp_seen,
+        "latest_cp": round(latest_cp) if latest_cp is not None else None,
+        "w_prime_kj": latest_w_prime_kj,
+        "ef_delta_pct": round(ef_delta_pct, 1),
+        "power_rides_42d": power_rides_42d,
+        "confidence": confidence,
+        "source_detail": source_detail,
+        "verdict": verdict,
+        "verdict_label": verdict_label,
+        "verdict_summary": verdict_summary,
+        "forecast_28d": forecast_28d,
+        "forecast_28d_w_per_kg": round(forecast_28d / weight_kg, 2),
+        "forecast_28d_range": [forecast_28d_low, forecast_28d_high],
+        "forecast_56d": forecast_56d,
+        "forecast_56d_w_per_kg": round(forecast_56d / weight_kg, 2),
+        "projected_ctl_28d": round(target_ctl_28d, 1),
+        "levers": levers,
+        "chart_series": hist_points[-36:] + forecast_points,
+        "logged_milestones": ftp_history_rows[-12:],
+    }
+
+
 def recommend_next_focus(
     readiness: dict[str, Any],
     progression: list[dict[str, Any]],
@@ -1004,6 +1259,7 @@ def build_coach_context(
     next_focus: dict[str, Any],
     commute_advisory: dict[str, Any] | None = None,
     weekly_plan: list[dict[str, Any]] | None = None,
+    ftp_intelligence: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Compact (~1,600-2,200 token) pre-computed JSON snapshot passed to llama.cpp models.
@@ -1074,6 +1330,20 @@ def build_coach_context(
             "creep_message": commute_stats["creep_message"],
         },
         "deterministic_recommendation": next_focus,
+        "ftp_detection": (
+            {
+                "set_ftp_w": ftp_intelligence["set_ftp"],
+                "detected_eftp_w": ftp_intelligence["detected_ftp"],
+                "delta_w": ftp_intelligence["delta_w"],
+                "peak_ftp_w": ftp_intelligence["peak_ftp"],
+                "forecast_28d_w": ftp_intelligence["forecast_28d"],
+                "forecast_56d_w": ftp_intelligence["forecast_56d"],
+                "w_prime_kj": ftp_intelligence["w_prime_kj"],
+                "verdict": ftp_intelligence["verdict_label"],
+            }
+            if ftp_intelligence
+            else None
+        ),
         "today_commute_advisory": commute_advisory,
         "upcoming_7d_plan": [
             {

@@ -15,8 +15,9 @@ import {
   YAxis,
 } from 'recharts'
 import type { DashboardPayload } from '../types'
+import { FtpIntelligenceCard } from '../components/FtpIntelligenceCard'
 
-export const FormHealthView: React.FC<{ data: DashboardPayload }> = ({ data }) => {
+export const FormHealthView: React.FC<{ data: DashboardPayload; onRefresh: () => void }> = ({ data, onRefresh }) => {
   const [range, setRange] = useState<30 | 60 | 90>(90)
   const slice = data.pmc.slice(-range)
   const hrvBase = data.readiness.hrv_baseline_60d
@@ -44,6 +45,16 @@ export const FormHealthView: React.FC<{ data: DashboardPayload }> = ({ data }) =
           ))}
         </div>
       </div>
+
+      {/* AI FTP Detection & 8-Week Forecast Chart */}
+      {data.ftp_intelligence && (
+        <FtpIntelligenceCard
+          ftp={data.ftp_intelligence}
+          cachedAnalysis={data.cached_ftp_analysis}
+          showChart={true}
+          onAccepted={onRefresh}
+        />
+      )}
 
       {/* PMC Chart */}
       <div className="card p-5">

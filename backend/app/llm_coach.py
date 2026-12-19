@@ -348,3 +348,45 @@ async def generate_ai_workout(
         "intervals_text": to_intervals_workout_text(title, description, cleaned_segs),
         "model": res["model"],
     }
+
+
+async def generate_ftp_analysis(
+    db: Database,
+    ftp_intel: dict[str, Any],
+    context: dict[str, Any],
+    force: bool = False,
+) -> dict[str, Any]:
+    """TrainerRoad-style AI FTP Detection explanation from local Qwen4-35B-A3B."""
+    cache_key = f"ftp_analysis:{context['today']}:{ftp_intel['set_ftp']}:{ftp_intel['detected_ftp']}:{ftp_intel['forecast_28d']}"
+    if not force:
+        cached = db.get_cache(cache_key)
+        if cached:
+            return {**cached, "cached": True}
+
+    prompt = (
+        "Act as a TrainerRoad-level cycling physiologist explaining this athlete's AI FTP Detection & 8-Week Forecast.\n"
+        "Respond in concise Markdown (max 200 words) with 3 short bullet sections:\n"
+        "- **Why Your Detected eFTP Is Here:** Explain Set FTP vs Detected eFTP, rolling CP/W', and recent CTL/volume.\n"
+        "- **Should You Accept It Today?** Give a clear recommendation (and explain how workout zones will feel).\n"
+        "- **Fastest Path to Your 28-Day & 8-Week Target:** Specific coaching advice tying together commutes, Zwift, outdoor rides, and strength.\n\n"
+        f"FTP DATA:\n{json.dumps({k: v for k, v in ftp_intel.items() if k != 'chart_series'}, indent=2)}\n\n"
+        f"ATHLETE CONTEXT:\n{json.dumps({'athlete': context['athlete'], 'current_form': context['current_form'], 'progression': context['progression_levels_1_to_10'], 'commute_load': context['commute_load']}, indent=2)}"
+    )
+    res = await call_llm(
+        db,
+        [
+            {"role": "system", "content": COACH_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        tier="coach",
+        temperature=0.5,
+        max_tokens=550,
+    )
+    saved = db.set_cache(
+        cache_key,
+        kind="ftp_analysis",
+        model=res["model"],
+        content=res["content"],
+        reasoning_content=res["reasoning_content"],
+    )
+    return {**saved, "cached": False}

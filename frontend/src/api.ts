@@ -78,6 +78,13 @@ export const api = {
     apiFetch<AiCachedBlock>(`/api/coach/briefing?force=${force}`, { method: 'POST' }),
   getWeeklyPlan: (force = false) =>
     apiFetch<AiCachedBlock>(`/api/coach/weekly-plan?force=${force}`, { method: 'POST' }),
+  acceptFtp: (payload: { ftp_w: number; source?: string; note?: string; sync_to_intervals?: boolean }) =>
+    apiFetch<{ ok: boolean; synced_to_intervals: boolean; note?: string }>('/api/ftp/accept', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getFtpAiAnalysis: (force = false) =>
+    apiFetch<AiCachedBlock>(`/api/ftp/ai-analysis?force=${force}`, { method: 'POST' }),
   getChat: () => apiFetch<{ messages: ChatMessage[] }>('/api/coach/chat'),
   sendChat: (message: string, deep_think = false) =>
     apiFetch<{ ok: boolean; reply: ChatMessage }>('/api/coach/chat', {

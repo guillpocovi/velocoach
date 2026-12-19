@@ -20,12 +20,14 @@ from .intervals_client import (
     push_workout_to_intervals,
     sync_intervals,
     test_intervals_connection,
+    update_intervals_ftp,
 )
 from .llm_coach import (
     chat_with_coach,
     check_llm_health,
     generate_activity_debrief,
     generate_ai_workout,
+    generate_ftp_analysis,
     get_or_generate_morning_briefing,
     get_or_generate_weekly_plan,
 )
@@ -33,6 +35,7 @@ from .physiology import (
     build_coach_context,
     build_weekly_plan,
     compute_commute_analytics,
+    compute_ftp_intelligence,
     compute_history_analytics,
     compute_pmc_series,
     compute_progression_levels,
@@ -97,6 +100,10 @@ def _compute_full_state(days: int = 90) -> dict[str, Any]:
     weekly_plan = build_weekly_plan(
         settings, readiness, progression, commute_stats, pmc, planned
     )
+    all_acts_year = db.list_activities(days=365, limit=1000)
+    ftp_intel = compute_ftp_intelligence(
+        settings, all_acts_year, pmc, db.list_ftp_history(), weekly_plan=weekly_plan
+    )
     commute_advisory = weekly_plan[0]["commute_advisory"] if weekly_plan else None
     # Prefer today's planned cycling workout if one exists in weekly_plan, else pick_recommended_workout
     today_bike = next(
@@ -114,6 +121,7 @@ def _compute_full_state(days: int = 90) -> dict[str, Any]:
         next_focus,
         commute_advisory=commute_advisory,
         weekly_plan=weekly_plan,
+        ftp_intelligence=ftp_intel,
     )
     return {
         "settings": settings,
@@ -127,6 +135,7 @@ def _compute_full_state(days: int = 90) -> dict[str, Any]:
         "recommended_workout": recommended_workout,
         "planned_workouts": planned,
         "weekly_plan": weekly_plan,
+        "ftp_intelligence": ftp_intel,
         "context": context,
     }
 
@@ -200,6 +209,13 @@ class AiWorkoutRequest(BaseModel):
     prompt: str = Field(..., min_length=3, max_length=600)
 
 
+class FtpAcceptRequest(BaseModel):
+    ftp_w: int = Field(..., ge=80, le=600)
+    source: str = "ai_accepted"
+    note: str = ""
+    sync_to_intervals: bool = False
+
+
 class IntervalsTestRequest(BaseModel):
     athlete_id: str
     api_key: str
@@ -242,6 +258,8 @@ def get_dashboard(days: int = Query(90, ge=14, le=365)) -> dict[str, Any]:
     latest_ride_date = state["context"]["recent_14_rides"][0]["date"] if state["context"]["recent_14_rides"] else "none"
     briefing_key = f"briefing:{state['context']['today']}:{latest_ride_date}:{state['readiness']['score']}"
     weekly_key = f"weekly_plan:{state['context']['today']}:{state['context']['current_form'].get('ctl_fitness')}"
+    ftp_i = state["ftp_intelligence"]
+    ftp_key = f"ftp_analysis:{state['context']['today']}:{ftp_i['set_ftp']}:{ftp_i['detected_ftp']}:{ftp_i['forecast_28d']}"
 
     return {
         "demo_mode": state["settings"]["demo_mode"],
@@ -255,10 +273,12 @@ def get_dashboard(days: int = Query(90, ge=14, le=365)) -> dict[str, Any]:
         "recommended_workout": state["recommended_workout"],
         "planned_workouts": state["planned_workouts"],
         "weekly_plan": state["weekly_plan"],
+        "ftp_intelligence": ftp_i,
         "recent_activities": state["activities"][:8],
         "pmc": state["pmc"],
         "cached_briefing": db.get_cache(briefing_key),
         "cached_weekly_plan": db.get_cache(weekly_key),
+        "cached_ftp_analysis": db.get_cache(ftp_key),
     }
 
 
@@ -571,6 +591,46 @@ async def coach_weekly_plan_api(force: bool = Query(False)) -> dict[str, Any]:
         return await get_or_generate_weekly_plan(db, state["context"], force=force)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"LLM weekly plan failed: {exc}") from exc
+
+
+@app.post("/api/ftp/accept")
+async def accept_ftp_api(req: FtpAcceptRequest) -> dict[str, Any]:
+    db.update_setting("athlete", {"ftp": req.ftp_w})
+    entry = db.add_ftp_entry(
+        date.today().isoformat(),
+        req.ftp_w,
+        source=req.source,
+        note=req.note or f"Accepted {req.ftp_w} W in VeloCoach",
+    )
+    synced_icu = False
+    icu_note = None
+    if req.sync_to_intervals:
+        icu = db.get_setting("intervals")
+        if icu.get("athlete_id") and icu.get("api_key"):
+            try:
+                await update_intervals_ftp(icu["athlete_id"], icu["api_key"], req.ftp_w)
+                synced_icu = True
+            except Exception as exc:
+                icu_note = f"Saved locally, but Intervals.icu FTP update failed: {exc}"
+        else:
+            icu_note = "Saved locally (Intervals.icu not configured)."
+    state = _compute_full_state(days=90)
+    return {
+        "ok": True,
+        "entry": entry,
+        "synced_to_intervals": synced_icu,
+        "note": icu_note,
+        "ftp_intelligence": state["ftp_intelligence"],
+    }
+
+
+@app.post("/api/ftp/ai-analysis")
+async def ftp_ai_analysis_api(force: bool = Query(False)) -> dict[str, Any]:
+    state = _compute_full_state(days=90)
+    try:
+        return await generate_ftp_analysis(db, state["ftp_intelligence"], state["context"], force=force)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI FTP analysis failed: {exc}") from exc
 
 
 @app.get("/api/coach/chat")

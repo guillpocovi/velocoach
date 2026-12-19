@@ -173,7 +173,7 @@ export function App() {
                   onOpenActivities={() => setTab('activities')}
                 />
               )}
-              {tab === 'form' && <FormHealthView data={data} />}
+              {tab === 'form' && <FormHealthView data={data} onRefresh={refresh} />}
               {tab === 'training' && <TrainingView data={data} onRefresh={refresh} />}
               {tab === 'activities' && <ActivitiesView onRefreshDashboard={refresh} />}
               {tab === 'coach' && <CoachChatView />}
