@@ -43,6 +43,8 @@ export const api = {
     ),
   skipStrava: (id: string) =>
     apiFetch<{ ok: boolean }>(`/api/activities/${encodeURIComponent(id)}/strava/skip`, { method: 'POST' }),
+  markStravaUploaded: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/activities/${encodeURIComponent(id)}/strava/mark-uploaded`, { method: 'POST' }),
   getActivityDebrief: (id: string, force = false) =>
     apiFetch<{ model: string; content: string; reasoning_content?: string | null; cached: boolean }>(
       `/api/activities/${encodeURIComponent(id)}/debrief?force=${force}`,

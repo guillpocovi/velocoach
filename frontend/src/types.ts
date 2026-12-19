@@ -391,8 +391,10 @@ export interface SettingsView {
     post_training_enabled: boolean
     post_commute_enabled: boolean
     poll_interval_min: number
+    garmin_poll_interval_min: number
     last_morning_date: string | null
     last_evening_date: string | null
     last_poll_at: string | null
+    last_garmin_poll_at: string | null
   }
 }

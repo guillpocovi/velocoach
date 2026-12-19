@@ -19,6 +19,7 @@ from .db import Database, now_iso
 from .demo_seed import seed_demo_data
 from .garmin_client import complete_garmin_mfa, login_garmin, sync_garmin_wellness
 from .intervals_client import (
+    download_intervals_fit,
     push_workout_to_intervals,
     sync_intervals,
     test_intervals_connection,
@@ -209,9 +210,11 @@ def _safe_settings_view(settings: dict[str, Any]) -> dict[str, Any]:
             "post_training_enabled": bool(settings["notifications"].get("post_training_enabled", True)),
             "post_commute_enabled": bool(settings["notifications"].get("post_commute_enabled", True)),
             "poll_interval_min": int(settings["notifications"].get("poll_interval_min", 15)),
+            "garmin_poll_interval_min": int(settings["notifications"].get("garmin_poll_interval_min", 180)),
             "last_morning_date": settings["notifications"].get("last_morning_date"),
             "last_evening_date": settings["notifications"].get("last_evening_date"),
             "last_poll_at": settings["notifications"].get("last_poll_at"),
+            "last_garmin_poll_at": settings["notifications"].get("last_garmin_poll_at"),
         },
     }
     return safe
@@ -446,6 +449,47 @@ def strava_skip_api(activity_id: str) -> dict[str, Any]:
     with db.connect() as conn:
         conn.execute("UPDATE activities SET strava_status = 'skipped' WHERE id = ?", (activity_id,))
     return {"ok": True, "id": activity_id, "strava_status": "skipped"}
+
+
+@app.post("/api/activities/{activity_id:path}/strava/mark-uploaded")
+def strava_mark_uploaded_api(activity_id: str) -> dict[str, Any]:
+    """Mark an activity as uploaded after manual .FIT upload on Strava (free-tier workflow)."""
+    act = db.get_activity(activity_id)
+    if not act:
+        raise HTTPException(status_code=404, detail="Activity not found")
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE activities SET strava_status = 'uploaded', strava_error = NULL WHERE id = ?",
+            (activity_id,),
+        )
+    return {"ok": True, "id": activity_id, "strava_status": "uploaded"}
+
+
+@app.get("/api/activities/{activity_id:path}/fit")
+async def download_activity_fit_api(activity_id: str) -> FileResponse:
+    """Download the original .fit / .fit.gz file (cached locally or pulled on demand from Intervals.icu)."""
+    act = db.get_activity(activity_id)
+    if not act:
+        raise HTTPException(status_code=404, detail="Activity not found")
+    if act.get("is_demo"):
+        raise HTTPException(status_code=400, detail="Demo activities do not have original .FIT files.")
+
+    fit_path = Path(act["fit_cached_path"]) if act.get("fit_cached_path") else None
+    if not fit_path or not fit_path.exists():
+        icu_key = db.get_setting("intervals").get("api_key")
+        if not icu_key or not act.get("external_id"):
+            raise HTTPException(status_code=400, detail="Intervals.icu API key required to download original .FIT file.")
+        try:
+            fit_path = await download_intervals_fit(icu_key, act["external_id"])
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Could not download .FIT from Intervals.icu: {exc}") from exc
+        with db.connect() as conn:
+            conn.execute("UPDATE activities SET fit_cached_path = ? WHERE id = ?", (str(fit_path), activity_id))
+
+    safe_name = "".join(c if (c.isalnum() or c in "-_") else "_" for c in (act["name"] or "ride")).strip("_")[:48]
+    ext = ".fit.gz" if fit_path.name.endswith(".gz") else ".fit"
+    dl_name = f"{act['date_key']}_{safe_name or 'ride'}{ext}"
+    return FileResponse(str(fit_path), media_type="application/octet-stream", filename=dl_name)
 
 
 @app.post("/api/activities/{activity_id:path}/debrief")

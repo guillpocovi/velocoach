@@ -19,7 +19,12 @@ from .strava_client import upload_activity_to_strava
 logger = logging.getLogger("velocoach.scheduler")
 
 
-async def _safe_sync_latest(db: Database, icu_days: int = 7, garmin_days: int = 3) -> None:
+async def _safe_sync_latest(
+    db: Database,
+    icu_days: int = 7,
+    garmin_days: int = 3,
+    include_garmin: bool = True,
+) -> None:
     settings = db.get_all_settings()
     icu = settings["intervals"]
     if icu.get("athlete_id") and icu.get("api_key"):
@@ -28,9 +33,10 @@ async def _safe_sync_latest(db: Database, icu_days: int = 7, garmin_days: int = 
         except Exception as exc:
             logger.warning("Background Intervals.icu sync failed: %s", exc)
     garmin = settings["garmin"]
-    if garmin.get("connected"):
+    if include_garmin and garmin.get("connected"):
         try:
             await sync_garmin_wellness(db, days=garmin_days)
+            db.update_setting("notifications", {"last_garmin_poll_at": now_iso()})
         except Exception as exc:
             logger.warning("Background Garmin wellness sync failed: %s", exc)
 
@@ -113,7 +119,8 @@ async def run_activity_poll_job(
         return {"ok": True, "skipped": True, "reason": "Intervals.icu not configured", "new_activities": 0}
 
     before_ids = {a["id"] for a in db.list_activities(days=14, limit=200)}
-    await _safe_sync_latest(db, icu_days=7, garmin_days=2)
+    # Only poll Intervals.icu on the 15-min loop; Direct Garmin health sync runs on its own slower cadence (3h)
+    await _safe_sync_latest(db, icu_days=7, garmin_days=2, include_garmin=False)
     db.update_setting("notifications", {"last_poll_at": now_iso()})
 
     recent = db.list_activities(days=3, limit=50)
@@ -193,6 +200,7 @@ async def run_activity_poll_job(
 async def scheduler_loop(db: Database, compute_state: Callable[[int], dict[str, Any]]) -> None:
     """Lightweight in-process scheduler checking morning/evening briefings and periodic activity polling."""
     last_poll_epoch = 0.0
+    last_garmin_epoch = 0.0
     # Wait briefly after server startup before first tick
     await asyncio.sleep(15)
     while True:
@@ -212,6 +220,7 @@ async def scheduler_loop(db: Database, compute_state: Callable[[int], dict[str, 
                 ):
                     logger.info("Running scheduled Morning Briefing...")
                     await run_morning_briefing_job(db, compute_state, send_push=True, force=False)
+                    last_garmin_epoch = now_local.timestamp()
 
                 # 2. Evening Briefing trigger
                 e_time = cfg.get("evening_time") or "20:30"
@@ -222,13 +231,25 @@ async def scheduler_loop(db: Database, compute_state: Callable[[int], dict[str, 
                 ):
                     logger.info("Running scheduled Evening Briefing...")
                     await run_evening_briefing_job(db, compute_state, send_push=True, force=False)
+                    last_garmin_epoch = now_local.timestamp()
 
-                # 3. Periodic Activity Poll (post-activity debrief + auto Strava routing)
+                # 3. Periodic Intervals.icu Activity Poll (every 15m default — fast post-ride debriefs)
                 poll_min = max(5, int(cfg.get("poll_interval_min") or 15))
                 now_ts = now_local.timestamp()
                 if now_ts - last_poll_epoch >= poll_min * 60:
                     last_poll_epoch = now_ts
                     await run_activity_poll_job(db, compute_state, send_push=True)
+
+                # 4. Slower Direct Garmin Health Poll (every 180m / 3h default — avoids Garmin 429 rate limits)
+                garmin_min = max(30, int(cfg.get("garmin_poll_interval_min") or 180))
+                if now_ts - last_garmin_epoch >= garmin_min * 60:
+                    last_garmin_epoch = now_ts
+                    if db.get_setting("garmin").get("connected"):
+                        try:
+                            await sync_garmin_wellness(db, days=2)
+                            db.update_setting("notifications", {"last_garmin_poll_at": now_iso()})
+                        except Exception as exc:
+                            logger.warning("Scheduled Garmin health sync failed: %s", exc)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

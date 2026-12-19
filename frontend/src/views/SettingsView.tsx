@@ -80,6 +80,7 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
           post_training_enabled: settings.notifications.post_training_enabled,
           post_commute_enabled: settings.notifications.post_commute_enabled,
           poll_interval_min: settings.notifications.poll_interval_min,
+          garmin_poll_interval_min: settings.notifications.garmin_poll_interval_min,
           ...(haToken ? { ha_token: haToken } : {}),
         },
       })
@@ -401,7 +402,7 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
             )}
           </div>
           <p className="text-xs text-slate-400">
-            Disable native Garmin → Strava sync, keep Zwift → Strava enabled, and let VeloCoach upload only non-commute outdoor <code className="text-orange-300">.fit</code> rides with automatic duplicate checks.
+            <strong>Free Strava account?</strong> No API key needed—disconnect Garmin → Strava, keep Zwift → Strava on, and use the 1-click <code className="text-cyan-300">.FIT</code> + <code className="text-orange-300">Strava</code> buttons in Activities for weekend rides. (Strava API OAuth below is optional if you have a paid Strava subscription.)
           </p>
           <div className="grid grid-cols-2 gap-2.5">
             <label className="text-xs text-slate-400">
@@ -763,9 +764,31 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
           >
             Poll New Rides Now
           </button>
-          <span className="ml-auto text-[11px] text-slate-500">
-            Auto-poll every {settings.notifications.poll_interval_min}m
-          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+            <span>Intervals rides: every {settings.notifications.poll_interval_min}m</span>
+            <label className="inline-flex items-center gap-1.5">
+              Garmin health:
+              <select
+                value={settings.notifications.garmin_poll_interval_min}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    notifications: {
+                      ...settings.notifications,
+                      garmin_poll_interval_min: Number(e.target.value),
+                    },
+                  })
+                }
+                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-white"
+              >
+                <option value={60}>Every 1h</option>
+                <option value={120}>Every 2h</option>
+                <option value={180}>Every 3h (Recommended)</option>
+                <option value={240}>Every 4h</option>
+                <option value={360}>Every 6h</option>
+              </select>
+            </label>
+          </div>
         </div>
 
         {notifLog.length > 0 && (

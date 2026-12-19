@@ -2,7 +2,10 @@ import React, { useEffect, useState } from 'react'
 import {
   BarChart3,
   Bike,
+  Check,
   CheckCircle2,
+  Download,
+  ExternalLink,
   EyeOff,
   Flame,
   List,
@@ -139,6 +142,13 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
 
   const handleSkipStrava = async (act: Activity) => {
     await api.skipStrava(act.id)
+    await load(filter)
+    onRefreshDashboard()
+  }
+
+  const handleMarkUploaded = async (act: Activity) => {
+    await api.markStravaUploaded(act.id)
+    setActionMsg(`Marked "${act.name}" as uploaded to Strava ✓`)
     await load(filter)
     onRefreshDashboard()
   }
@@ -315,18 +325,27 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
                   >
                     <StravaBadge status={a.strava_status} />
                     {(a.strava_status === 'pending_review' || a.strava_status === 'queued') && (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={() => handleUploadStrava(a, false)}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <a
+                          href={`/api/activities/${encodeURIComponent(a.id)}/fit`}
+                          className="inline-flex items-center gap-1 rounded-md bg-cyan-500/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-300"
+                        >
+                          <Download className="h-3 w-3" /> .FIT
+                        </a>
+                        <a
+                          href="https://www.strava.com/upload/select"
+                          target="_blank"
+                          rel="noreferrer"
                           className="inline-flex items-center gap-1 rounded-md bg-orange-500/20 px-2.5 py-1 text-[11px] font-semibold text-orange-300"
                         >
-                          <Send className="h-3 w-3" /> Send
-                        </button>
+                          <ExternalLink className="h-3 w-3" /> Strava
+                        </a>
                         <button
-                          onClick={() => handleSkipStrava(a)}
-                          className="rounded-md bg-slate-800 px-2.5 py-1 text-[11px] text-slate-400"
+                          onClick={() => handleMarkUploaded(a)}
+                          title="Mark as uploaded to Strava"
+                          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-300"
                         >
-                          Skip
+                          <Check className="h-3 w-3" />
                         </button>
                       </div>
                     )}
@@ -398,16 +417,32 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
                           </span>
                         </td>
                         <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <StravaBadge status={a.strava_status} />
                             {(a.strava_status === 'pending_review' || a.strava_status === 'queued') && (
                               <>
-                                <button
-                                  onClick={() => handleUploadStrava(a, false)}
-                                  className="inline-flex items-center gap-1 rounded-md bg-orange-500/20 px-2 py-1 text-[11px] font-semibold text-orange-300 hover:bg-orange-500/30"
-                                  title="Upload .FIT to Strava"
+                                <a
+                                  href={`/api/activities/${encodeURIComponent(a.id)}/fit`}
+                                  className="inline-flex items-center gap-1 rounded-md bg-cyan-500/20 px-2 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/30"
+                                  title="Download original .FIT file"
                                 >
-                                  <Send className="h-3 w-3" /> Send
+                                  <Download className="h-3 w-3" /> .FIT
+                                </a>
+                                <a
+                                  href="https://www.strava.com/upload/select"
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-md bg-orange-500/20 px-2 py-1 text-[11px] font-semibold text-orange-300 hover:bg-orange-500/30"
+                                  title="Open Strava manual .FIT upload"
+                                >
+                                  <ExternalLink className="h-3 w-3" /> Strava
+                                </a>
+                                <button
+                                  onClick={() => handleMarkUploaded(a)}
+                                  className="rounded-md bg-emerald-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/30"
+                                  title="Mark as uploaded to Strava"
+                                >
+                                  <Check className="h-3 w-3" />
                                 </button>
                                 <button
                                   onClick={() => handleSkipStrava(a)}
@@ -478,17 +513,42 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
                   <option value="strength">Strength Training</option>
                 </select>
               </div>
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-slate-400">Strava Status</span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <StravaBadge status={selected.strava_status} />
-                  {selected.strava_status !== 'uploaded' && selected.strava_status !== 'already_on_strava' && (
-                    <button
-                      onClick={() => handleUploadStrava(selected, true)}
-                      className="rounded-md bg-orange-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-orange-400"
+                  {!selected.is_demo && (
+                    <a
+                      href={`/api/activities/${encodeURIComponent(selected.id)}/fit`}
+                      className="inline-flex items-center gap-1 rounded-md bg-cyan-500/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/30"
                     >
-                      Upload Now
-                    </button>
+                      <Download className="h-3 w-3" /> Download .FIT
+                    </a>
+                  )}
+                  <a
+                    href="https://www.strava.com/upload/select"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md bg-orange-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-orange-400"
+                  >
+                    <ExternalLink className="h-3 w-3" /> Strava Upload
+                  </a>
+                  {selected.strava_status !== 'uploaded' && selected.strava_status !== 'already_on_strava' && (
+                    <>
+                      <button
+                        onClick={() => handleMarkUploaded(selected)}
+                        className="rounded-md bg-emerald-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/30"
+                      >
+                        Mark Uploaded
+                      </button>
+                      <button
+                        onClick={() => handleUploadStrava(selected, true)}
+                        className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:text-white"
+                        title="Requires Strava API OAuth connection"
+                      >
+                        <Send className="inline h-3 w-3 mr-1" />API Push
+                      </button>
+                    </>
                   )}
                 </div>
               </div>

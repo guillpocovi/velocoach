@@ -98,8 +98,10 @@ DEFAULT_SETTINGS: dict = {
         "post_training_enabled": True,
         "post_commute_enabled": True,
         "poll_interval_min": 15,
+        "garmin_poll_interval_min": 180,
         "last_morning_date": None,
         "last_evening_date": None,
         "last_poll_at": None,
+        "last_garmin_poll_at": None,
     },
 }

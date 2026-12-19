@@ -319,6 +319,8 @@ def test_notification_formatting_and_dedup(tmp_path: Path):
     db.log_notification("morning", "Morning Briefing", "Body", ref_key="2026-12-19", status="sent")
     assert db.has_notification_ref("morning", "2026-12-19")
     assert len(db.list_notifications()) == 1
+    assert db.get_setting("notifications")["garmin_poll_interval_min"] == 180
+
 
 
 
