@@ -1093,10 +1093,26 @@ def build_weekly_plan(
     """
     athlete = settings["athlete"]
     ftp = float(athlete.get("ftp", 265))
-    commute_days = set(athlete.get("commute_days") or ["Mon", "Tue", "Wed", "Thu", "Fri"])
-    zwift_days = set(athlete.get("preferred_zwift_days") or ["Tue", "Thu"])
-    outdoor_days = set(athlete.get("preferred_outdoor_days") or ["Sat"])
-    strength_days = set(athlete.get("preferred_strength_days") or ["Mon", "Thu"])
+    commute_days = set(
+        athlete["commute_days"]
+        if athlete.get("commute_days") is not None
+        else ["Mon", "Tue", "Wed", "Thu", "Fri"]
+    )
+    zwift_days = set(
+        athlete["preferred_zwift_days"]
+        if athlete.get("preferred_zwift_days") is not None
+        else ["Tue", "Thu"]
+    )
+    outdoor_days = set(
+        athlete["preferred_outdoor_days"]
+        if athlete.get("preferred_outdoor_days") is not None
+        else ["Sat"]
+    )
+    strength_days = set(
+        athlete["preferred_strength_days"]
+        if athlete.get("preferred_strength_days") is not None
+        else ["Mon", "Thu"]
+    )
 
     today = date.today()
     next_focus = recommend_next_focus(readiness, progression, commute_stats, pmc_series)
