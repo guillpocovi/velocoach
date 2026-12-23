@@ -35,6 +35,17 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ category }),
     }),
+  updateActivityMetadata: (
+    id: string,
+    payload: { name?: string; activity_type?: string; sync_to_intervals?: boolean },
+  ) =>
+    apiFetch<{ ok: boolean; activity: Activity; synced_to_intervals: boolean; note?: string }>(
+      `/api/activities/${encodeURIComponent(id)}/metadata`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    ),
   reclassifyAll: () => apiFetch<{ ok: boolean; reclassified: number }>('/api/activities/reclassify', { method: 'POST' }),
   uploadToStrava: (id: string, force = false) =>
     apiFetch<{ ok: boolean; strava_activity_id?: string; simulated?: boolean }>(

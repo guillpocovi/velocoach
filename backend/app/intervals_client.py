@@ -228,9 +228,11 @@ async def sync_intervals(db: Database, days: int = 90) -> dict[str, Any]:
 async def download_intervals_fit(api_key: str, external_id: str) -> Path:
     """Download original .fit (or .fit.gz) file from Intervals.icu into local data/fits/ cache."""
     fits_dir = get_data_dir() / "fits"
-    url = f"{BASE_URL}/activity/{external_id}/file"
     async with httpx.AsyncClient(timeout=45, follow_redirects=True) as client:
-        resp = await client.get(url, auth=_auth(api_key))
+        # Try /file (original uploaded file) first, fall back to /fit-file (Intervals-generated FIT)
+        resp = await client.get(f"{BASE_URL}/activity/{external_id}/file", auth=_auth(api_key))
+        if resp.status_code in (404, 422):
+            resp = await client.get(f"{BASE_URL}/activity/{external_id}/fit-file", auth=_auth(api_key))
         resp.raise_for_status()
         content = resp.content
         is_gz = content[:2] == b"\x1f\x8b"
@@ -238,6 +240,29 @@ async def download_intervals_fit(api_key: str, external_id: str) -> Path:
         out_path = fits_dir / f"{external_id}{ext}"
         out_path.write_bytes(content)
         return out_path
+
+
+async def update_intervals_activity(
+    api_key: str,
+    external_id: str,
+    *,
+    name: str | None = None,
+    activity_type: str | None = None,
+) -> dict[str, Any]:
+    """Update an activity's name and/or sport type (e.g. GravelRide -> Ride) on Intervals.icu."""
+    payload: dict[str, Any] = {}
+    if name is not None:
+        payload["name"] = name
+    if activity_type is not None:
+        payload["type"] = activity_type
+    async with httpx.AsyncClient(timeout=20) as client:
+        resp = await client.put(
+            f"{BASE_URL}/activity/{external_id}",
+            auth=_auth(api_key),
+            json=payload,
+        )
+        resp.raise_for_status()
+        return resp.json()
 
 
 async def push_workout_to_intervals(

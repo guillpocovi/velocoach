@@ -23,6 +23,7 @@ from .intervals_client import (
     push_workout_to_intervals,
     sync_intervals,
     test_intervals_connection,
+    update_intervals_activity,
     update_intervals_ftp,
 )
 from .llm_coach import (
@@ -233,6 +234,12 @@ class CategoryOverrideRequest(BaseModel):
     category: str = Field(..., pattern="^(commute|commute_extended|training|zwift|recovery|strength)$")
 
 
+class ActivityMetadataRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    activity_type: str | None = Field(default=None, pattern="^(Ride|GravelRide|VirtualRide|MountainBikeRide|EBikeRide|WeightTraining)$")
+    sync_to_intervals: bool = True
+
+
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=4000)
     deep_think: bool = False
@@ -365,12 +372,65 @@ def get_history_api(days: int = Query(90, ge=14, le=730)) -> dict[str, Any]:
     return compute_history_analytics(items, weeks=weeks)
 
 
-@app.get("/api/activities/{activity_id:path}")
-def get_activity_api(activity_id: str) -> dict[str, Any]:
+# IMPORTANT: Register specific /api/activities/{activity_id:path}/... subroutes BEFORE the catch-all GET /{activity_id:path}
+
+@app.get("/api/activities/{activity_id:path}/fit")
+async def download_activity_fit_api(activity_id: str) -> FileResponse:
+    """Download the original .fit / .fit.gz file (cached locally or pulled on demand from Intervals.icu)."""
     act = db.get_activity(activity_id)
     if not act:
         raise HTTPException(status_code=404, detail="Activity not found")
-    return act
+    if act.get("is_demo"):
+        raise HTTPException(status_code=400, detail="Demo activities do not have original .FIT files.")
+
+    fit_path = Path(act["fit_cached_path"]) if act.get("fit_cached_path") else None
+    if not fit_path or not fit_path.exists():
+        icu_key = db.get_setting("intervals").get("api_key")
+        if not icu_key or not act.get("external_id"):
+            raise HTTPException(status_code=400, detail="Intervals.icu API key required to download original .FIT file.")
+        try:
+            fit_path = await download_intervals_fit(icu_key, act["external_id"])
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Could not download .FIT from Intervals.icu: {exc}") from exc
+        with db.connect() as conn:
+            conn.execute("UPDATE activities SET fit_cached_path = ? WHERE id = ?", (str(fit_path), activity_id))
+
+    safe_name = "".join(c if (c.isalnum() or c in "-_") else "_" for c in (act["name"] or "ride")).strip("_")[:48]
+    ext = ".fit.gz" if fit_path.name.endswith(".gz") else ".fit"
+    dl_name = f"{act['date_key']}_{safe_name or 'ride'}{ext}"
+    return FileResponse(str(fit_path), media_type="application/octet-stream", filename=dl_name)
+
+
+@app.patch("/api/activities/{activity_id:path}/metadata")
+async def update_activity_metadata_api(activity_id: str, req: ActivityMetadataRequest) -> dict[str, Any]:
+    """Edit activity name and/or sport type (e.g. GravelRide -> Ride) locally and optionally on Intervals.icu."""
+    act = db.get_activity(activity_id)
+    if not act:
+        raise HTTPException(status_code=404, detail="Activity not found")
+
+    new_name = req.name.strip() if req.name else act["name"]
+    new_type = req.activity_type or act["activity_type"]
+
+    synced_icu = False
+    icu_note = None
+    if req.sync_to_intervals and not act.get("is_demo") and act.get("external_id"):
+        icu_key = db.get_setting("intervals").get("api_key")
+        if icu_key:
+            try:
+                await update_intervals_activity(
+                    icu_key, act["external_id"], name=new_name, activity_type=new_type
+                )
+                synced_icu = True
+            except Exception as exc:
+                icu_note = f"Updated locally, but Intervals.icu update failed: {exc}"
+
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE activities SET name = ?, activity_type = ? WHERE id = ?",
+            (new_name, new_type, activity_id),
+        )
+    updated = db.get_activity(activity_id)
+    return {"ok": True, "activity": updated, "synced_to_intervals": synced_icu, "note": icu_note}
 
 
 @app.patch("/api/activities/{activity_id:path}/category")
@@ -465,33 +525,6 @@ def strava_mark_uploaded_api(activity_id: str) -> dict[str, Any]:
     return {"ok": True, "id": activity_id, "strava_status": "uploaded"}
 
 
-@app.get("/api/activities/{activity_id:path}/fit")
-async def download_activity_fit_api(activity_id: str) -> FileResponse:
-    """Download the original .fit / .fit.gz file (cached locally or pulled on demand from Intervals.icu)."""
-    act = db.get_activity(activity_id)
-    if not act:
-        raise HTTPException(status_code=404, detail="Activity not found")
-    if act.get("is_demo"):
-        raise HTTPException(status_code=400, detail="Demo activities do not have original .FIT files.")
-
-    fit_path = Path(act["fit_cached_path"]) if act.get("fit_cached_path") else None
-    if not fit_path or not fit_path.exists():
-        icu_key = db.get_setting("intervals").get("api_key")
-        if not icu_key or not act.get("external_id"):
-            raise HTTPException(status_code=400, detail="Intervals.icu API key required to download original .FIT file.")
-        try:
-            fit_path = await download_intervals_fit(icu_key, act["external_id"])
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Could not download .FIT from Intervals.icu: {exc}") from exc
-        with db.connect() as conn:
-            conn.execute("UPDATE activities SET fit_cached_path = ? WHERE id = ?", (str(fit_path), activity_id))
-
-    safe_name = "".join(c if (c.isalnum() or c in "-_") else "_" for c in (act["name"] or "ride")).strip("_")[:48]
-    ext = ".fit.gz" if fit_path.name.endswith(".gz") else ".fit"
-    dl_name = f"{act['date_key']}_{safe_name or 'ride'}{ext}"
-    return FileResponse(str(fit_path), media_type="application/octet-stream", filename=dl_name)
-
-
 @app.post("/api/activities/{activity_id:path}/debrief")
 async def activity_debrief_api(activity_id: str, force: bool = Query(False)) -> dict[str, Any]:
     act = db.get_activity(activity_id)
@@ -502,6 +535,14 @@ async def activity_debrief_api(activity_id: str, force: bool = Query(False)) -> 
         return await generate_activity_debrief(db, act, state["context"], force=force)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"LLM debrief failed: {exc}") from exc
+
+
+@app.get("/api/activities/{activity_id:path}")
+def get_activity_api(activity_id: str) -> dict[str, Any]:
+    act = db.get_activity(activity_id)
+    if not act:
+        raise HTTPException(status_code=404, detail="Activity not found")
+    return act
 
 
 # ---------- Workouts & TrainerRoad-Style Library ----------

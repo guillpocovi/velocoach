@@ -183,6 +183,22 @@ def test_api_smoke(tmp_path: Path):
     assert body["commute_advisory"]["verdict"] in ("go", "caution", "skip", "rest_commute")
     assert len(body["weekly_plan"]) == 7
 
+    # FIT route must NOT be shadowed by GET /api/activities/{activity_id:path}
+    first_id = body["recent_activities"][0]["id"]
+    fit_resp = client.get(f"/api/activities/{first_id}/fit")
+    # Demo activities return 400 (NOT 404 Activity not found!)
+    assert fit_resp.status_code == 400
+    assert "Demo activities" in fit_resp.json()["detail"]
+
+    # Activity metadata edit (GravelRide -> Ride) works
+    meta = client.patch(
+        f"/api/activities/{first_id}/metadata",
+        json={"name": "Road Spin", "activity_type": "Ride", "sync_to_intervals": False},
+    )
+    assert meta.status_code == 200
+    assert meta.json()["activity"]["activity_type"] == "Ride"
+    assert meta.json()["activity"]["name"] == "Road Spin"
+
 
 def test_commute_advisory_and_weekly_planner(tmp_path: Path):
     db = Database(tmp_path / "week.db")

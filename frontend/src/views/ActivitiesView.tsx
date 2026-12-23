@@ -128,6 +128,35 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
     onRefreshDashboard()
   }
 
+  const handleTypeChange = async (act: Activity, activity_type: string) => {
+    // Also clean default Garmin name if switching Gravel <-> Road
+    let nextName = act.name
+    if (activity_type === 'Ride' && /gravel\/unpaved cycling/i.test(nextName)) {
+      nextName = nextName.replace(/gravel\/unpaved cycling/i, 'Road Cycling')
+    } else if (activity_type === 'GravelRide' && /road cycling/i.test(nextName)) {
+      nextName = nextName.replace(/road cycling/i, 'Gravel/Unpaved Cycling')
+    }
+    try {
+      const res = await api.updateActivityMetadata(act.id, {
+        name: nextName,
+        activity_type,
+        sync_to_intervals: true,
+      })
+      const updated = res.activity
+      setActivities((prev) => prev.map((a) => (a.id === updated.id ? updated : a)))
+      if (selected?.id === updated.id) setSelected(updated)
+      setActionMsg(
+        res.note ||
+          (res.synced_to_intervals
+            ? `Updated to ${activity_type} locally & on Intervals.icu ✓`
+            : `Updated to ${activity_type} locally ✓`),
+      )
+      onRefreshDashboard()
+    } catch (e: any) {
+      setActionMsg(`Update failed: ${e.message}`)
+    }
+  }
+
   const handleUploadStrava = async (act: Activity, force = false) => {
     setActionMsg('Routing .FIT to Strava...')
     try {
@@ -496,8 +525,23 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
               </button>
             </div>
 
-            {/* Category Override + Strava Actions */}
+            {/* Category Override + Ride Type + Strava Actions */}
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-400">Ride Type</span>
+                <select
+                  value={selected.activity_type}
+                  onChange={(e) => handleTypeChange(selected, e.target.value)}
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-white"
+                >
+                  <option value="Ride">Road Cycling (Ride)</option>
+                  <option value="GravelRide">Gravel Ride</option>
+                  <option value="VirtualRide">Virtual / Zwift Ride</option>
+                  <option value="MountainBikeRide">Mountain Bike</option>
+                  <option value="EBikeRide">E-Bike Ride</option>
+                  <option value="WeightTraining">Strength Training</option>
+                </select>
+              </div>
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-400">Classification</span>
                 <select
