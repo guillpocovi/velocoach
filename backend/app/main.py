@@ -372,6 +372,66 @@ def get_history_api(days: int = Query(90, ge=14, le=730)) -> dict[str, Any]:
     return compute_history_analytics(items, weeks=weeks)
 
 
+@app.get("/api/wellness")
+def get_wellness_trends_api(days: int = Query(21, ge=7, le=180)) -> dict[str, Any]:
+    """Return day-by-day Garmin/Intervals wellness metrics paired with daily ride load and summary baselines."""
+    wellness_rows = db.list_wellness(days=days)
+    acts = db.list_activities(days=days, category="all", limit=500)
+
+    tss_by_day: dict[str, float] = {}
+    rides_by_day: dict[str, list[str]] = {}
+    for a in acts:
+        dk = a.get("date_key")
+        if not dk:
+            continue
+        tss_by_day[dk] = round(tss_by_day.get(dk, 0.0) + float(a.get("tss") or 0.0), 1)
+        label = f"{a.get('name') or 'Ride'} ({round(float(a.get('tss') or 0))} TSS)"
+        rides_by_day.setdefault(dk, []).append(label)
+
+    series: list[dict[str, Any]] = []
+    for w in wellness_rows:
+        dk = w["date_key"]
+        sleep_h = round(w["sleep_secs"] / 3600.0, 2) if w.get("sleep_secs") else None
+        entry: dict[str, Any] = {
+            "date": dk,
+            "hrv": w.get("hrv"),
+            "resting_hr": w.get("resting_hr"),
+            "sleep_hours": sleep_h,
+            "sleep_score": w.get("sleep_score"),
+            "body_battery": w.get("body_battery"),
+            "stress": w.get("stress"),
+            "readiness_garmin": w.get("readiness_garmin"),
+            "weight_kg": w.get("weight_kg"),
+            "daily_tss": tss_by_day.get(dk, 0.0),
+        }
+        if rides_by_day.get(dk):
+            entry["rides"] = rides_by_day[dk]
+        if any(w.get(k) is not None for k in ("subjective_legs", "subjective_energy", "subjective_soreness")):
+            entry["checkin"] = {
+                "legs": w.get("subjective_legs"),
+                "energy": w.get("subjective_energy"),
+                "soreness": w.get("subjective_soreness"),
+            }
+        if w.get("notes"):
+            entry["notes"] = w["notes"]
+        series.append(entry)
+
+    def _avg(rows: list[dict[str, Any]], key: str) -> float | None:
+        vals = [float(r[key]) for r in rows if r.get(key) is not None]
+        return round(sum(vals) / len(vals), 1) if vals else None
+
+    recent_7 = series[-7:]
+    prior = series[:-7]
+    metrics = ("hrv", "resting_hr", "sleep_hours", "sleep_score", "stress", "body_battery")
+    summary = {
+        "days_with_data": len(series),
+        "window_avg": {m: _avg(series, m) for m in metrics},
+        "last_7d_avg": {m: _avg(recent_7, m) for m in metrics},
+        "prior_avg": {m: _avg(prior, m) for m in metrics} if prior else {},
+    }
+    return {"days": days, "summary": summary, "daily": series}
+
+
 # IMPORTANT: Register specific /api/activities/{activity_id:path}/... subroutes BEFORE the catch-all GET /{activity_id:path}
 
 @app.get("/api/activities/{activity_id:path}/fit")
