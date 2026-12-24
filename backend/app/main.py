@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from .commute_classifier import classify_activity
 from .config import REPO_ROOT
+from .correlations import compute_health_correlations
 from .db import Database, now_iso
 from .demo_seed import seed_demo_data
 from .garmin_client import complete_garmin_mfa, login_garmin, sync_garmin_wellness
@@ -230,6 +231,25 @@ class CheckInRequest(BaseModel):
     notes: str = ""
 
 
+class HealthEventRequest(BaseModel):
+    date_key: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    category: str = Field(..., min_length=2, max_length=64)
+    detail: str = Field(default="", max_length=400)
+    time_of_day: str = Field(default="", max_length=32)
+    intensity: int | None = Field(default=None, ge=1, le=5)
+    source: str = Field(default="coach_chat", max_length=40)
+
+
+class BedroomClimateRequest(BaseModel):
+    date_key: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    temp_avg_c: float | None = Field(default=None, ge=-10.0, le=50.0)
+    temp_min_c: float | None = Field(default=None, ge=-10.0, le=50.0)
+    temp_max_c: float | None = Field(default=None, ge=-10.0, le=50.0)
+    humidity_avg_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    pm25_avg: float | None = Field(default=None, ge=0.0, le=1000.0)
+    source: str = Field(default="home_assistant", max_length=40)
+
+
 class CategoryOverrideRequest(BaseModel):
     category: str = Field(..., pattern="^(commute|commute_extended|training|zwift|recovery|strength)$")
 
@@ -374,9 +394,11 @@ def get_history_api(days: int = Query(90, ge=14, le=730)) -> dict[str, Any]:
 
 @app.get("/api/wellness")
 def get_wellness_trends_api(days: int = Query(21, ge=7, le=180)) -> dict[str, Any]:
-    """Return day-by-day Garmin/Intervals wellness metrics paired with daily ride load and summary baselines."""
+    """Return day-by-day Garmin/Intervals wellness metrics paired with daily ride load, health events, bedroom climate, and baselines."""
     wellness_rows = db.list_wellness(days=days)
     acts = db.list_activities(days=days, category="all", limit=500)
+    events = db.list_health_events(days=days, limit=500)
+    climate_rows = db.list_bedroom_climate(days=days)
 
     tss_by_day: dict[str, float] = {}
     rides_by_day: dict[str, list[str]] = {}
@@ -387,6 +409,20 @@ def get_wellness_trends_api(days: int = Query(21, ge=7, le=180)) -> dict[str, An
         tss_by_day[dk] = round(tss_by_day.get(dk, 0.0) + float(a.get("tss") or 0.0), 1)
         label = f"{a.get('name') or 'Ride'} ({round(float(a.get('tss') or 0))} TSS)"
         rides_by_day.setdefault(dk, []).append(label)
+
+    events_by_day: dict[str, list[dict[str, Any]]] = {}
+    for ev in events:
+        events_by_day.setdefault(ev["date_key"], []).append(
+            {
+                "id": ev["id"],
+                "category": ev["category"],
+                "detail": ev.get("detail", ""),
+                "time_of_day": ev.get("time_of_day", ""),
+                "intensity": ev.get("intensity"),
+            }
+        )
+
+    climate_by_day = {c["date_key"]: c for c in climate_rows}
 
     series: list[dict[str, Any]] = []
     for w in wellness_rows:
@@ -406,6 +442,17 @@ def get_wellness_trends_api(days: int = Query(21, ge=7, le=180)) -> dict[str, An
         }
         if rides_by_day.get(dk):
             entry["rides"] = rides_by_day[dk]
+        if events_by_day.get(dk):
+            entry["health_events"] = events_by_day[dk]
+        if dk in climate_by_day:
+            c = climate_by_day[dk]
+            entry["bedroom_climate"] = {
+                "temp_avg_c": c.get("temp_avg_c"),
+                "temp_min_c": c.get("temp_min_c"),
+                "temp_max_c": c.get("temp_max_c"),
+                "humidity_avg_pct": c.get("humidity_avg_pct"),
+                "pm25_avg": c.get("pm25_avg"),
+            }
         if any(w.get(k) is not None for k in ("subjective_legs", "subjective_energy", "subjective_soreness")):
             entry["checkin"] = {
                 "legs": w.get("subjective_legs"),
@@ -425,11 +472,80 @@ def get_wellness_trends_api(days: int = Query(21, ge=7, le=180)) -> dict[str, An
     metrics = ("hrv", "resting_hr", "sleep_hours", "sleep_score", "stress", "body_battery")
     summary = {
         "days_with_data": len(series),
+        "health_events_count": len(events),
+        "bedroom_climate_nights": len(climate_rows),
         "window_avg": {m: _avg(series, m) for m in metrics},
         "last_7d_avg": {m: _avg(recent_7, m) for m in metrics},
         "prior_avg": {m: _avg(prior, m) for m in metrics} if prior else {},
     }
     return {"days": days, "summary": summary, "daily": series}
+
+
+@app.get("/api/wellness/correlations")
+def get_wellness_correlations_api(days: int = Query(90, ge=14, le=365)) -> dict[str, Any]:
+    """Compute deterministic next-morning HRV/RHR/Sleep correlations for logged events, training load, and bedroom climate."""
+    wellness_rows = db.list_wellness(days=days)
+    acts = db.list_activities(days=days + 1, category="all", limit=1000)
+    events = db.list_health_events(days=days + 1, limit=1000)
+    climate_rows = db.list_bedroom_climate(days=days)
+    return compute_health_correlations(
+        wellness_rows=wellness_rows,
+        activities=acts,
+        health_events=events,
+        bedroom_climate_rows=climate_rows,
+        days=days,
+    )
+
+
+@app.post("/api/health-events")
+def add_health_event_api(req: HealthEventRequest) -> dict[str, Any]:
+    dk = req.date_key or date.today().isoformat()
+    try:
+        date.fromisoformat(dk)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid date_key; use YYYY-MM-DD.") from exc
+    event = db.add_health_event(
+        date_key=dk,
+        category=req.category,
+        detail=req.detail,
+        time_of_day=req.time_of_day,
+        intensity=req.intensity,
+        source=req.source,
+    )
+    return {"ok": True, "event": event}
+
+
+@app.get("/api/health-events")
+def list_health_events_api(
+    days: int = Query(90, ge=1, le=365),
+    category: str | None = Query(None),
+) -> dict[str, Any]:
+    events = db.list_health_events(days=days, category=category)
+    return {"days": days, "count": len(events), "events": events}
+
+
+@app.delete("/api/health-events/{event_id}")
+def delete_health_event_api(event_id: int) -> dict[str, Any]:
+    deleted = db.delete_health_event(event_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Health event not found")
+    return {"ok": True, "deleted": event_id}
+
+
+@app.post("/api/bedroom-climate")
+def upsert_bedroom_climate_api(req: BedroomClimateRequest) -> dict[str, Any]:
+    try:
+        date.fromisoformat(req.date_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid date_key; use YYYY-MM-DD.") from exc
+    row = db.upsert_bedroom_climate(req.model_dump())
+    return {"ok": True, "bedroom_climate": row}
+
+
+@app.get("/api/bedroom-climate")
+def list_bedroom_climate_api(days: int = Query(30, ge=1, le=365)) -> dict[str, Any]:
+    rows = db.list_bedroom_climate(days=days)
+    return {"days": days, "count": len(rows), "nights": rows}
 
 
 # IMPORTANT: Register specific /api/activities/{activity_id:path}/... subroutes BEFORE the catch-all GET /{activity_id:path}

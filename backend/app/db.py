@@ -158,6 +158,31 @@ CREATE TABLE IF NOT EXISTS notification_log (
 );
 
 CREATE INDEX IF NOT EXISTS idx_notif_ref ON notification_log(kind, ref_key);
+
+CREATE TABLE IF NOT EXISTS health_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    date_key TEXT NOT NULL,
+    category TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    time_of_day TEXT NOT NULL DEFAULT '',
+    intensity INTEGER,
+    source TEXT NOT NULL DEFAULT 'coach_chat',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_health_events_date ON health_events(date_key DESC);
+CREATE INDEX IF NOT EXISTS idx_health_events_category ON health_events(category);
+
+CREATE TABLE IF NOT EXISTS bedroom_climate (
+    date_key TEXT PRIMARY KEY,
+    temp_avg_c REAL,
+    temp_min_c REAL,
+    temp_max_c REAL,
+    humidity_avg_pct REAL,
+    pm25_avg REAL,
+    source TEXT NOT NULL DEFAULT 'home_assistant',
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -631,4 +656,123 @@ class Database:
             rows = conn.execute(
                 "SELECT * FROM notification_log ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
+            return [dict(r) for r in rows]
+
+    def add_health_event(
+        self,
+        date_key: str,
+        category: str,
+        detail: str = "",
+        time_of_day: str = "",
+        intensity: int | None = None,
+        source: str = "coach_chat",
+    ) -> dict[str, Any]:
+        ts = now_iso()
+        norm_cat = "_".join(category.strip().lower().replace("-", "_").split())
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO health_events (date_key, category, detail, time_of_day, intensity, source, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (date_key, norm_cat, detail.strip(), time_of_day.strip(), intensity, source, ts),
+            )
+            eid = cur.lastrowid
+        return {
+            "id": eid,
+            "date_key": date_key,
+            "category": norm_cat,
+            "detail": detail.strip(),
+            "time_of_day": time_of_day.strip(),
+            "intensity": intensity,
+            "source": source,
+            "created_at": ts,
+        }
+
+    def list_health_events(
+        self,
+        days: int = 90,
+        category: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if category and category != "all":
+            norm_cat = "_".join(category.strip().lower().replace("-", "_").split())
+            clauses.append("category = ?")
+            params.append(norm_cat)
+        if start_date:
+            clauses.append("date_key >= ?")
+            params.append(start_date)
+        elif days > 0:
+            clauses.append("date_key >= date('now', ?)")
+            params.append(f"-{days} days")
+        if end_date:
+            clauses.append("date_key <= ?")
+            params.append(end_date)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"SELECT * FROM health_events {where} ORDER BY date_key DESC, id DESC LIMIT ?"
+        params.append(limit)
+        with self.connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+            return [dict(r) for r in rows]
+
+    def delete_health_event(self, event_id: int) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM health_events WHERE id = ?", (event_id,))
+            return cur.rowcount > 0
+
+    def upsert_bedroom_climate(self, record: dict[str, Any]) -> dict[str, Any]:
+        ts = now_iso()
+        dk = record["date_key"]
+        vals = (
+            dk,
+            record.get("temp_avg_c"),
+            record.get("temp_min_c"),
+            record.get("temp_max_c"),
+            record.get("humidity_avg_pct"),
+            record.get("pm25_avg"),
+            record.get("source") or "home_assistant",
+            ts,
+        )
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO bedroom_climate (
+                    date_key, temp_avg_c, temp_min_c, temp_max_c,
+                    humidity_avg_pct, pm25_avg, source, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(date_key) DO UPDATE SET
+                    temp_avg_c = COALESCE(excluded.temp_avg_c, bedroom_climate.temp_avg_c),
+                    temp_min_c = COALESCE(excluded.temp_min_c, bedroom_climate.temp_min_c),
+                    temp_max_c = COALESCE(excluded.temp_max_c, bedroom_climate.temp_max_c),
+                    humidity_avg_pct = COALESCE(excluded.humidity_avg_pct, bedroom_climate.humidity_avg_pct),
+                    pm25_avg = COALESCE(excluded.pm25_avg, bedroom_climate.pm25_avg),
+                    source = excluded.source,
+                    updated_at = excluded.updated_at
+                """,
+                vals,
+            )
+            row = conn.execute(
+                "SELECT * FROM bedroom_climate WHERE date_key = ?", (dk,)
+            ).fetchone()
+            return dict(row) if row else {"date_key": dk}
+
+    def list_bedroom_climate(self, days: int = 90) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            if days > 0:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM bedroom_climate
+                    WHERE date_key >= date('now', ?)
+                    ORDER BY date_key ASC
+                    """,
+                    (f"-{days} days",),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM bedroom_climate ORDER BY date_key ASC"
+                ).fetchall()
             return [dict(r) for r in rows]

@@ -1,0 +1,246 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from fastapi.testclient import TestClient
+
+from app.correlations import compute_health_correlations
+from app.db import Database
+
+
+def test_health_events_and_bedroom_climate_crud(tmp_path: Path):
+    import app.main as main_mod
+
+    db = Database(tmp_path / "events.db")
+    db.update_setting("demo_mode", False)
+    main_mod.db = db
+    client = TestClient(main_mod.app)
+
+    d_back = (date.today() - timedelta(days=3)).isoformat()
+    d_today = date.today().isoformat()
+
+    # Multiple events on the same backdated day without overwriting
+    r1 = client.post(
+        "/api/health-events",
+        json={
+            "date_key": d_back,
+            "category": "Evening Weights",
+            "detail": "45m upper body dumbbells",
+            "time_of_day": "20:30",
+            "intensity": 4,
+        },
+    )
+    assert r1.status_code == 200
+    e1 = r1.json()["event"]
+    assert e1["category"] == "evening_weights"
+    assert e1["date_key"] == d_back
+
+    r2 = client.post(
+        "/api/health-events",
+        json={
+            "date_key": d_back,
+            "category": "alcohol",
+            "detail": "2 glasses red wine with dinner",
+            "time_of_day": "21:00",
+            "intensity": 2,
+        },
+    )
+    assert r2.status_code == 200
+    e2 = r2.json()["event"]
+    assert e2["id"] != e1["id"]
+
+    # Default date_key -> today
+    r3 = client.post("/api/health-events", json={"category": "sauna", "detail": "20 min sauna"})
+    assert r3.status_code == 200
+    assert r3.json()["event"]["date_key"] == d_today
+
+    # Filter by category
+    listed = client.get("/api/health-events?days=30&category=evening_weights").json()
+    assert listed["count"] == 1
+    assert listed["events"][0]["id"] == e1["id"]
+
+    # Bedroom climate upsert + GET
+    bc = client.post(
+        "/api/bedroom-climate",
+        json={
+            "date_key": d_today,
+            "temp_avg_c": 21.4,
+            "temp_min_c": 20.8,
+            "temp_max_c": 22.1,
+            "humidity_avg_pct": 54.0,
+            "pm25_avg": 6.5,
+        },
+    )
+    assert bc.status_code == 200
+    assert bc.json()["bedroom_climate"]["temp_avg_c"] == 21.4
+
+    # Seed matching wellness rows and confirm /api/wellness includes events & bedroom climate
+    db.upsert_wellness(
+        {
+            "date_key": d_back,
+            "source": "garmin",
+            "hrv": 60.0,
+            "resting_hr": 45.0,
+            "sleep_secs": 28800,
+            "sleep_score": 84.0,
+            "body_battery": 75.0,
+            "is_demo": 0,
+        }
+    )
+    db.upsert_wellness(
+        {
+            "date_key": d_today,
+            "source": "garmin",
+            "hrv": 52.0,
+            "resting_hr": 48.0,
+            "sleep_secs": 25200,
+            "sleep_score": 71.0,
+            "body_battery": 58.0,
+            "is_demo": 0,
+        }
+    )
+
+    well = client.get("/api/wellness?days=14").json()
+    by_day = {row["date"]: row for row in well["daily"]}
+    assert len(by_day[d_back]["health_events"]) == 2
+    assert by_day[d_today]["bedroom_climate"]["temp_avg_c"] == 21.4
+    assert well["summary"]["health_events_count"] == 3
+    assert well["summary"]["bedroom_climate_nights"] == 1
+
+    # Delete event + 404 on repeat delete
+    del_ok = client.delete(f"/api/health-events/{e2['id']}")
+    assert del_ok.status_code == 200
+    del_missing = client.delete(f"/api/health-events/{e2['id']}")
+    assert del_missing.status_code == 404
+
+
+def test_next_morning_correlation_math(tmp_path: Path):
+    import app.main as main_mod
+
+    db = Database(tmp_path / "corr.db")
+    db.update_setting("demo_mode", False)
+    main_mod.db = db
+    client = TestClient(main_mod.app)
+
+    today = date.today()
+    # Build 12 consecutive mornings: days_ago = 12 .. 1 (plus today as pending event day)
+    # Normal mornings: HRV=64, RHR=44, sleep_score=86, sleep=8.0h, BB=80
+    # Evenings with weights on day D -> NEXT MORNING D+1 has HRV=54 (-10), RHR=47 (+3), sleep_score=74 (-12), sleep=7.0h (-1h), BB=65 (-15)
+    weight_event_days = {
+        (today - timedelta(days=10)).isoformat(),
+        (today - timedelta(days=7)).isoformat(),
+        (today - timedelta(days=4)).isoformat(),
+        (today - timedelta(days=2)).isoformat(),
+    }
+    affected_mornings = {
+        (date.fromisoformat(d) + timedelta(days=1)).isoformat() for d in weight_event_days
+    }
+
+    for offset in range(12, 0, -1):
+        m_dk = (today - timedelta(days=offset)).isoformat()
+        is_post_weights = m_dk in affected_mornings
+        db.upsert_wellness(
+            {
+                "date_key": m_dk,
+                "source": "garmin",
+                "hrv": 54.0 if is_post_weights else 64.0,
+                "resting_hr": 47.0 if is_post_weights else 44.0,
+                "sleep_secs": int((7.0 if is_post_weights else 8.0) * 3600),
+                "sleep_score": 74.0 if is_post_weights else 86.0,
+                "body_battery": 65.0 if is_post_weights else 80.0,
+                "is_demo": 0,
+            }
+        )
+        # Bedroom climate: warm >20C on 3 of the non-weight nights, cool <=19C otherwise
+        db.upsert_bedroom_climate(
+            {
+                "date_key": m_dk,
+                "temp_avg_c": 21.2 if offset in (12, 11, 8) else 18.2,
+                "humidity_avg_pct": 50.0,
+                "pm25_avg": 5.0,
+            }
+        )
+
+    for ev_day in sorted(weight_event_days):
+        db.add_health_event(ev_day, "evening_weights", detail="Upper body weights", time_of_day="20:30", intensity=4)
+
+    # Duplicate evening_weights on one of those days should NOT double-count that morning
+    db.add_health_event(sorted(weight_event_days)[0], "evening_weights", detail="Core finisher", time_of_day="21:15")
+
+    # Add a pending event today (no tomorrow morning wellness yet)
+    db.add_health_event(today.isoformat(), "alcohol", detail="1 beer")
+
+    # Add an evening ride (>=18:00) with 120 TSS on day today-5 -> affects morning today-4
+    ride_day = (today - timedelta(days=5)).isoformat()
+    db.upsert_activity(
+        {
+            "id": "icu:eve-ride-1",
+            "external_id": "eve-ride-1",
+            "source": "ZWIFT",
+            "start_date_local": f"{ride_day}T19:15:00",
+            "date_key": ride_day,
+            "name": "Zwift Threshold",
+            "activity_type": "VirtualRide",
+            "category": "zwift",
+            "category_auto": "zwift",
+            "category_override": 0,
+            "classification_reason": "test",
+            "classification_confidence": 1.0,
+            "trainer": 1,
+            "distance_m": 32000,
+            "moving_time_s": 3600,
+            "elapsed_time_s": 3600,
+            "elevation_m": 400,
+            "tss": 120.0,
+            "strava_status": "already_on_strava",
+            "is_demo": 0,
+        }
+    )
+
+    resp = client.get("/api/wellness/correlations?days=30")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["wellness_nights_analyzed"] == 12
+    assert data["bedroom_climate_nights"] == 12
+
+    by_logged = {f["factor"]: f for f in data["logged_event_factors"]}
+    ew = by_logged["evening_weights"]
+    assert ew["sample_nights"] == 4
+    assert ew["baseline_nights"] == 8
+    assert ew["confidence"] == "preliminary"
+    assert ew["metrics"]["hrv"]["avg"] == 54.0
+    assert ew["metrics"]["hrv"]["baseline_avg"] == 64.0
+    assert ew["metrics"]["hrv"]["delta"] == -10.0
+    assert ew["metrics"]["resting_hr"]["delta"] == 3.0
+    assert ew["metrics"]["sleep_score"]["delta"] == -12.0
+    assert ew["metrics"]["sleep_hours"]["delta"] == -1.0
+    assert ew["metrics"]["body_battery"]["delta"] == -15.0
+
+    # Pending alcohol event from today is surfaced cleanly
+    assert len(data["pending_events_awaiting_next_morning"]) == 1
+    assert data["pending_events_awaiting_next_morning"][0]["category"] == "alcohol"
+
+    # Automatic activity factors include high_load_100plus_tss and evening_ride_after_18h
+    by_auto = {f["factor"]: f for f in data["activity_load_factors"]}
+    assert by_auto["high_load_100plus_tss"]["sample_nights"] == 1
+    assert by_auto["high_load_100plus_tss"]["confidence"] == "insufficient"
+    assert by_auto["evening_ride_after_18h"]["sample_nights"] == 1
+
+    # Bedroom climate factors detected
+    by_bed = {f["factor"]: f for f in data["bedroom_climate_factors"]}
+    assert by_bed["warm_bedroom_gt_20c"]["sample_nights"] == 3
+    assert by_bed["warm_bedroom_gt_20c"]["confidence"] == "preliminary"
+    assert by_bed["cool_bedroom_le_19c"]["sample_nights"] == 9
+    assert by_bed["cool_bedroom_le_19c"]["confidence"] == "solid"
+
+
+def test_correlations_handles_empty_db():
+    res = compute_health_correlations([], [], [], [], days=90)
+    assert res["wellness_nights_analyzed"] == 0
+    assert res["logged_event_factors"] == []
+    assert res["activity_load_factors"] == []
+    assert res["bedroom_climate_factors"] == []
