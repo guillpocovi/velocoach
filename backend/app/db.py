@@ -621,6 +621,14 @@ class Database:
             ).fetchone()
             return row is not None
 
+    def list_sent_notification_refs(self, kind: str) -> list[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT ref_key FROM notification_log WHERE kind = ? AND status = 'sent' AND ref_key IS NOT NULL",
+                (kind,),
+            ).fetchall()
+            return [str(r["ref_key"]) for r in rows]
+
     def log_notification(
         self,
         kind: str,

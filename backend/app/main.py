@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import asyncio
+import gzip
 import uuid
 from datetime import date, timedelta
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -248,6 +249,15 @@ class BedroomClimateRequest(BaseModel):
     humidity_avg_pct: float | None = Field(default=None, ge=0.0, le=100.0)
     pm25_avg: float | None = Field(default=None, ge=0.0, le=1000.0)
     source: str = Field(default="home_assistant", max_length=40)
+
+
+class NotificationRecordRequest(BaseModel):
+    kind: str = Field(..., min_length=2, max_length=64)
+    ref_key: str | None = Field(default=None, max_length=160)
+    title: str = Field(..., min_length=1, max_length=200)
+    message: str = Field(default="", max_length=4000)
+    status: str = Field(default="sent", pattern="^(sent|failed|skipped)$")
+    error: str | None = Field(default=None, max_length=500)
 
 
 class CategoryOverrideRequest(BaseModel):
@@ -551,7 +561,10 @@ def list_bedroom_climate_api(days: int = Query(30, ge=1, le=365)) -> dict[str, A
 # IMPORTANT: Register specific /api/activities/{activity_id:path}/... subroutes BEFORE the catch-all GET /{activity_id:path}
 
 @app.get("/api/activities/{activity_id:path}/fit")
-async def download_activity_fit_api(activity_id: str) -> FileResponse:
+async def download_activity_fit_api(
+    activity_id: str,
+    decompress: bool = Query(False),
+) -> Response:
     """Download the original .fit / .fit.gz file (cached locally or pulled on demand from Intervals.icu)."""
     act = db.get_activity(activity_id)
     if not act:
@@ -572,7 +585,17 @@ async def download_activity_fit_api(activity_id: str) -> FileResponse:
             conn.execute("UPDATE activities SET fit_cached_path = ? WHERE id = ?", (str(fit_path), activity_id))
 
     safe_name = "".join(c if (c.isalnum() or c in "-_") else "_" for c in (act["name"] or "ride")).strip("_")[:48]
-    ext = ".fit.gz" if fit_path.name.endswith(".gz") else ".fit"
+    raw_bytes = fit_path.read_bytes()
+    is_gz = raw_bytes[:2] == b"\x1f\x8b" or fit_path.name.endswith(".gz")
+    if decompress and is_gz:
+        data = gzip.decompress(raw_bytes)
+        dl_name = f"{act['date_key']}_{safe_name or 'ride'}.fit"
+        return Response(
+            content=data,
+            media_type="application/octet-stream",
+            headers={"Content-Disposition": f'attachment; filename="{dl_name}"'},
+        )
+    ext = ".fit.gz" if is_gz else ".fit"
     dl_name = f"{act['date_key']}_{safe_name or 'ride'}{ext}"
     return FileResponse(str(fit_path), media_type="application/octet-stream", filename=dl_name)
 
@@ -901,6 +924,30 @@ async def coach_evening_briefing_api(force: bool = Query(False)) -> dict[str, An
 @app.get("/api/notifications/log")
 def get_notifications_log() -> dict[str, Any]:
     return {"notifications": db.list_notifications(limit=25)}
+
+
+@app.get("/api/notifications/sent")
+def get_sent_notifications_api(
+    kind: str = Query(..., min_length=2, max_length=64),
+    ref_key: str | None = Query(None),
+) -> dict[str, Any]:
+    if ref_key:
+        return {"kind": kind, "ref_key": ref_key, "sent": db.has_notification_ref(kind, ref_key)}
+    refs = db.list_sent_notification_refs(kind)
+    return {"kind": kind, "count": len(refs), "ref_keys": refs}
+
+
+@app.post("/api/notifications/record")
+def record_notification_api(req: NotificationRecordRequest) -> dict[str, Any]:
+    entry = db.log_notification(
+        kind=req.kind,
+        title=req.title,
+        message=req.message,
+        ref_key=req.ref_key,
+        status=req.status,
+        error=req.error,
+    )
+    return {"ok": True, "entry": entry}
 
 
 @app.post("/api/notifications/test")

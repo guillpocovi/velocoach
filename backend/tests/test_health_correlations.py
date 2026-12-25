@@ -244,3 +244,77 @@ def test_correlations_handles_empty_db():
     assert res["logged_event_factors"] == []
     assert res["activity_load_factors"] == []
     assert res["bedroom_climate_factors"] == []
+
+
+def test_notification_record_dedup_and_fit_decompress(tmp_path: Path):
+    import gzip
+    import app.main as main_mod
+
+    db = Database(tmp_path / "notif_fit.db")
+    db.update_setting("demo_mode", False)
+    main_mod.db = db
+    client = TestClient(main_mod.app)
+
+    # Initially not sent
+    r0 = client.get("/api/notifications/sent?kind=telegram_post_ride")
+    assert r0.status_code == 200
+    assert r0.json()["ref_keys"] == []
+
+    # Record delivery
+    rec = client.post(
+        "/api/notifications/record",
+        json={
+            "kind": "telegram_post_ride",
+            "ref_key": "icu:test-1",
+            "title": "Post-Ride: Test Ride",
+            "message": "Great ride!",
+            "status": "sent",
+        },
+    )
+    assert rec.status_code == 200
+    assert rec.json()["ok"] is True
+
+    r1 = client.get("/api/notifications/sent?kind=telegram_post_ride")
+    assert r1.json()["ref_keys"] == ["icu:test-1"]
+    r2 = client.get("/api/notifications/sent?kind=telegram_post_ride&ref_key=icu:test-1")
+    assert r2.json()["sent"] is True
+
+    # Cached .fit.gz file decompresses cleanly when ?decompress=true
+    raw_fit = b".FIT_BINARY_HEADER_PAYLOAD_123456"
+    gz_path = tmp_path / "test-1.fit.gz"
+    gz_path.write_bytes(gzip.compress(raw_fit))
+    db.upsert_activity(
+        {
+            "id": "icu:test-1",
+            "external_id": "test-1",
+            "source": "GARMIN_CONNECT",
+            "start_date_local": "2026-12-25T10:00:00",
+            "date_key": "2026-12-25",
+            "name": "Christmas Mountain Loop",
+            "activity_type": "Ride",
+            "category": "training",
+            "category_auto": "training",
+            "category_override": 0,
+            "classification_reason": "test",
+            "classification_confidence": 0.9,
+            "trainer": 0,
+            "distance_m": 45000,
+            "moving_time_s": 5400,
+            "elapsed_time_s": 5600,
+            "elevation_m": 850,
+            "tss": 110.0,
+            "strava_status": "pending_review",
+            "fit_cached_path": str(gz_path),
+            "is_demo": 0,
+        }
+    )
+
+    fit_gz = client.get("/api/activities/icu:test-1/fit")
+    assert fit_gz.status_code == 200
+    assert fit_gz.content[:2] == b"\x1f\x8b"
+    assert ".fit.gz" in fit_gz.headers["content-disposition"]
+
+    fit_raw = client.get("/api/activities/icu:test-1/fit?decompress=true")
+    assert fit_raw.status_code == 200
+    assert fit_raw.content == raw_fit
+    assert "2026-12-25_Christmas_Mountain_Loop.fit\"" in fit_raw.headers["content-disposition"]
