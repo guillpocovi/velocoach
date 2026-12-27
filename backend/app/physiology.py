@@ -134,11 +134,24 @@ def compute_readiness(pmc_series: list[dict[str, Any]], athlete: dict[str, Any])
 
     latest = pmc_series[-1]
     prev_day = pmc_series[-2] if len(pmc_series) >= 2 else latest
+    as_of_date = latest["date"]
 
     hrv_vals_60 = [p["hrv"] for p in pmc_series[-60:] if p.get("hrv") is not None]
     hrv_vals_7 = [p["hrv"] for p in pmc_series[-7:] if p.get("hrv") is not None]
     rhr_vals_30 = [p["resting_hr"] for p in pmc_series[-30:] if p.get("resting_hr") is not None]
     sleep_vals_3 = [p["sleep_hours"] for p in pmc_series[-3:] if p.get("sleep_hours") is not None]
+
+    hrv_row = next((p for p in reversed(pmc_series[-7:]) if p.get("hrv") is not None), None)
+    hrv_date = hrv_row["date"] if hrv_row else None
+    hrv_is_today = hrv_date == as_of_date
+
+    rhr_row = next((p for p in reversed(pmc_series[-7:]) if p.get("resting_hr") is not None), None)
+    rhr_date = rhr_row["date"] if rhr_row else None
+    rhr_is_today = rhr_date == as_of_date
+
+    sleep_row = next((p for p in reversed(pmc_series[-3:]) if p.get("sleep_hours") is not None), None)
+    sleep_date = sleep_row["date"] if sleep_row else None
+    sleep_is_today = sleep_date == as_of_date
 
     hrv_base = mean(hrv_vals_60) if hrv_vals_60 else None
     hrv_sd = max(pstdev(hrv_vals_60), 3.0) if len(hrv_vals_60) >= 7 else 6.0
@@ -238,7 +251,10 @@ def compute_readiness(pmc_series: list[dict[str, Any]], athlete: dict[str, Any])
         {
             "name": "Sleep",
             "value": f"{sleep_latest:.1f} h",
-            "detail": f"Score {sleep_score_raw:.0f}/100" if sleep_score_raw else "Estimated from duration",
+            "detail": (
+                (f"Score {sleep_score_raw:.0f}/100" if sleep_score_raw else "Estimated from duration")
+                + ("" if sleep_is_today or not sleep_date else f" (from {sleep_date} — today not synced yet)")
+            ),
             "score": round(sleep_comp),
             "status": "good" if sleep_comp >= 75 else ("warn" if sleep_comp >= 58 else "low"),
         },
@@ -263,18 +279,25 @@ def compute_readiness(pmc_series: list[dict[str, Any]], athlete: dict[str, Any])
     ]
 
     return {
+        "as_of_date": as_of_date,
         "score": score,
         "status": status,
         "label": label,
         "max_recommended_zone": max_zone,
         "hrv_status": hrv_status,
         "hrv_latest": round(hrv_latest, 1) if hrv_latest is not None else None,
+        "hrv_date": hrv_date,
+        "hrv_is_today": hrv_is_today,
         "hrv_7d_avg": round(hrv_7, 1) if hrv_7 is not None else None,
         "hrv_baseline_60d": round(hrv_base, 1) if hrv_base is not None else None,
         "hrv_z_score": round(hrv_z, 2),
         "rhr_latest": round(rhr_latest, 1),
+        "rhr_date": rhr_date,
+        "rhr_is_today": rhr_is_today,
         "rhr_baseline_30d": round(rhr_base, 1),
         "sleep_latest_h": round(sleep_latest, 2),
+        "sleep_date": sleep_date,
+        "sleep_is_today": sleep_is_today,
         "sleep_score": round(sleep_score_raw, 0) if sleep_score_raw is not None else None,
         "body_battery": round(body_battery, 0) if body_battery is not None else None,
         "factors": factors,

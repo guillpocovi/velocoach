@@ -318,3 +318,54 @@ def test_notification_record_dedup_and_fit_decompress(tmp_path: Path):
     assert fit_raw.status_code == 200
     assert fit_raw.content == raw_fit
     assert "2026-12-25_Christmas_Mountain_Loop.fit\"" in fit_raw.headers["content-disposition"]
+
+
+def test_readiness_sleep_and_hrv_date_freshness(tmp_path: Path):
+    from app.physiology import compute_pmc_series, compute_readiness
+
+    db = Database(tmp_path / "fresh.db")
+    db.update_setting("demo_mode", False)
+    today = date.today()
+    yest = (today - timedelta(days=1)).isoformat()
+
+    # Only yesterday's sleep & HRV exist -> today must be flagged sleep_is_today=False
+    db.upsert_wellness(
+        {
+            "date_key": yest,
+            "source": "garmin",
+            "hrv": 58.0,
+            "resting_hr": 45.0,
+            "sleep_secs": int(8.5 * 3600),
+            "sleep_score": 84.0,
+            "body_battery": 75.0,
+            "is_demo": 0,
+        }
+    )
+    pmc = compute_pmc_series([], db.list_wellness(days=14), days=14)
+    r_stale = compute_readiness(pmc, db.get_setting("athlete"))
+    assert r_stale["as_of_date"] == today.isoformat()
+    assert r_stale["sleep_date"] == yest
+    assert r_stale["sleep_is_today"] is False
+    assert r_stale["hrv_is_today"] is False
+    sleep_factor = next(f for f in r_stale["factors"] if f["name"] == "Sleep")
+    assert "today not synced yet" in sleep_factor["detail"]
+
+    # Once today's sleep & HRV arrive -> sleep_is_today=True
+    db.upsert_wellness(
+        {
+            "date_key": today.isoformat(),
+            "source": "garmin",
+            "hrv": 61.0,
+            "resting_hr": 44.0,
+            "sleep_secs": int(9.2 * 3600),
+            "sleep_score": 88.0,
+            "body_battery": 85.0,
+            "is_demo": 0,
+        }
+    )
+    pmc2 = compute_pmc_series([], db.list_wellness(days=14), days=14)
+    r_fresh = compute_readiness(pmc2, db.get_setting("athlete"))
+    assert r_fresh["sleep_date"] == today.isoformat()
+    assert r_fresh["sleep_is_today"] is True
+    assert r_fresh["hrv_is_today"] is True
+    assert r_fresh["sleep_latest_h"] == 9.2
