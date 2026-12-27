@@ -485,7 +485,7 @@ def compute_history_analytics(
     first_mon = curr_mon - timedelta(weeks=weeks - 1)
 
     # 1. Overall totals across the provided activity slice
-    cycling = [a for a in activities if a.get("category") != "strength"]
+    cycling = [a for a in activities if a.get("category") not in ("strength", "cross_training")]
     strength = [a for a in activities if a.get("category") == "strength"]
     total_km = sum(float(a.get("distance_m") or 0) for a in cycling) / 1000.0
     total_hours = sum(float(a.get("moving_time_s") or 0) for a in cycling) / 3600.0
@@ -534,6 +534,8 @@ def compute_history_analytics(
         b["total_tss"] += tss
         if cat == "strength":
             b["strength_count"] += 1
+        elif cat == "cross_training":
+            pass
         else:
             b["ride_count"] += 1
             b["total_km"] += km
@@ -721,7 +723,7 @@ def compute_ftp_intelligence(
     power_rides_42d = 0
 
     for act in sorted(activities, key=lambda a: a["start_date_local"]):
-        if act.get("category") == "strength":
+        if act.get("category") in ("strength", "cross_training"):
             continue
         dk = act["date_key"]
         raw = {}

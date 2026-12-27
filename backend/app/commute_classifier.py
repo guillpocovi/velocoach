@@ -49,6 +49,19 @@ def classify_activity(
             default_strava_status="not_eligible",
         )
 
+    # 0b. Walk / Hike / Run / Trail / Swim / Ski cross-training -> eligible for Strava review
+    if any(k in activity_type for k in ("walk", "hike", "run", "trail", "swim", "ski", "row")) and "ride" not in activity_type:
+        already_strava = source == "STRAVA" or bool(activity.get("strava_activity_id"))
+        strava_status = "already_on_strava" if already_strava else (
+            "queued" if auto_upload_non_commutes else "pending_review"
+        )
+        return ClassificationResult(
+            category="cross_training",
+            confidence=0.98,
+            reason=f"Outdoor cross-training ({activity.get('activity_type')}) — eligible for Strava",
+            default_strava_status=strava_status,
+        )
+
     # 1. Indoor / Zwift rides are never commutes
     if trainer or "zwift" in name_lower or source == "ZWIFT" or "virtual" in activity_type:
         strava_status = "already_on_strava" if source in ("ZWIFT", "STRAVA") else (

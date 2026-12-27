@@ -121,10 +121,11 @@ async def sync_intervals(db: Database, days: int = 90) -> dict[str, Any]:
     for item in raw_activities:
         act_type = item.get("type") or "Ride"
         act_type_l = act_type.lower()
-        # Keep cycling rides AND strength/weight training sessions
+        # Keep cycling rides, strength/weight sessions, and outdoor cross-training (Walk/Hike/Run/Trail/Swim/Ski)
         is_cycling = "ride" in act_type_l or "cycl" in act_type_l
         is_strength = any(k in act_type_l for k in ("weight", "strength", "gym"))
-        if not (is_cycling or is_strength):
+        is_cross = any(k in act_type_l for k in ("walk", "hike", "run", "trail", "swim", "ski", "row"))
+        if not (is_cycling or is_strength or is_cross):
             continue
 
         start_local = item.get("start_date_local") or f"{date.today().isoformat()}T08:00:00"

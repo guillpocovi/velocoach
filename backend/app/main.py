@@ -261,12 +261,12 @@ class NotificationRecordRequest(BaseModel):
 
 
 class CategoryOverrideRequest(BaseModel):
-    category: str = Field(..., pattern="^(commute|commute_extended|training|zwift|recovery|strength)$")
+    category: str = Field(..., pattern="^(commute|commute_extended|training|zwift|recovery|strength|cross_training)$")
 
 
 class ActivityMetadataRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=160)
-    activity_type: str | None = Field(default=None, pattern="^(Ride|GravelRide|VirtualRide|MountainBikeRide|EBikeRide|WeightTraining)$")
+    activity_type: str | None = Field(default=None, pattern="^(Ride|GravelRide|VirtualRide|MountainBikeRide|EBikeRide|WeightTraining|Walk|Hike|Run|TrailRun)$")
     sync_to_intervals: bool = True
 
 

@@ -101,6 +101,21 @@ def test_commute_classifier_rules():
     assert weekend.category == "training"
     assert weekend.default_strava_status == "queued"
 
+    # 5. Trail walk / hike -> cross_training, eligible for Strava review
+    walk = classify_activity(
+        {
+            "source": "GARMIN_CONNECT",
+            "name": "Nigüelas Walking",
+            "activity_type": "Walk",
+            "trainer": False,
+            "distance_m": 2740,
+        },
+        rules,
+        athlete,
+    )
+    assert walk.category == "cross_training"
+    assert walk.default_strava_status == "pending_review"
+
 
 def test_physiology_and_readiness_guardrails(tmp_path: Path):
     db = Database(tmp_path / "test.db")
