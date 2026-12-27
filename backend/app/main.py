@@ -1161,8 +1161,9 @@ def serve_spa(full_path: str) -> Any:
     if index_file.exists():
         candidate = FRONTEND_DIST / full_path
         if full_path and candidate.is_file():
-            return FileResponse(str(candidate))
-        return FileResponse(str(index_file))
+            headers = {"Cache-Control": "no-cache"} if full_path in ("sw.js", "manifest.webmanifest") else {}
+            return FileResponse(str(candidate), headers=headers)
+        return FileResponse(str(index_file), headers={"Cache-Control": "no-cache"})
     return HTMLResponse(
         "<h2>VeloCoach AI Backend Running</h2><p>Build the frontend with <code>npm --prefix frontend run build</code>.</p>"
     )

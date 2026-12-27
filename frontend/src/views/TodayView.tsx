@@ -43,7 +43,6 @@ export const TodayView: React.FC<{
   const form = data.current_form
   const { readiness, commute_stats, commute_advisory, next_focus, recommended_workout } = data
   const todayStrength = data.weekly_plan?.[0]?.sessions.find((s) => s.environment === 'strength')
-
   const activeBriefing = briefingTab === 'morning' ? briefing : eveningBriefing
 
   const handleGenerateBriefing = async (force = false) => {
@@ -51,11 +50,9 @@ export const TodayView: React.FC<{
     setBriefingErr(null)
     try {
       if (briefingTab === 'morning') {
-        const res = await api.getBriefing(force)
-        setBriefing(res)
+        setBriefing(await api.getBriefing(force))
       } else {
-        const res = await api.getEveningBriefing(force)
-        setEveningBriefing(res)
+        setEveningBriefing(await api.getEveningBriefing(force))
       }
     } catch (e: any) {
       setBriefingErr(e.message)
@@ -72,7 +69,7 @@ export const TodayView: React.FC<{
   }
 
   const handleScheduleToday = async (pushToIntervals: boolean) => {
-    setPushStatus('Scheduling...')
+    setPushStatus('Scheduling…')
     try {
       const today = new Date().toISOString().slice(0, 10)
       const res = await api.scheduleWorkout({
@@ -80,479 +77,511 @@ export const TodayView: React.FC<{
         template_id: recommended_workout.id,
         push_to_intervals: pushToIntervals,
       })
-      setPushStatus(res.note || (pushToIntervals ? 'Pushed to Intervals.icu (syncs to Garmin & Zwift)!' : 'Saved to Today!'))
+      setPushStatus(res.note || (pushToIntervals ? 'Pushed to Intervals.icu (syncs to Garmin & Zwift).' : 'Saved to Today.'))
       onRefresh()
     } catch (e: any) {
       setPushStatus(`Error: ${e.message}`)
     }
   }
 
+  const tsbColor =
+    (form?.tsb ?? 0) >= 0 ? 'var(--good)' : (form?.tsb ?? 0) >= -15 ? 'var(--warn)' : 'var(--danger)'
+
   return (
-    <div className="space-y-5">
-      {/* Top Hero Grid: Readiness + Form Metrics */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Readiness Gauge & Breakdown */}
-        <div className="card p-5 lg:col-span-5 flex flex-col justify-between">
-          <div className="flex items-center justify-between">
+    <div className="flex flex-col gap-6">
+      {/* Row 1: Readiness Hero (10 cols) + KPI Strip, Commute Advisory & Check-in (14 cols) */}
+      <div className="ds-grid">
+        <section className="ds-card-hero p-4 min-[600px]:p-6 col-m-12 col-e-10 flex flex-col justify-between gap-4">
+          <div className="flex items-start justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
+              <div className="type-micro" style={{ color: 'var(--text-tertiary)' }}>
                 Daily Readiness &amp; Recovery
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Garmin HRV + Sleep + Acute Load + Check-In
+              </div>
+              <p className="type-caption mt-1" style={{ color: 'var(--text-secondary)' }}>
+                Garmin HRV, Sleep, Acute Load &amp; Feel Check-In
               </p>
             </div>
-            <HeartPulse className="h-5 w-5 text-cyan-400" />
+            <HeartPulse className="h-5 w-5 shrink-0" style={{ color: 'var(--accent)' }} />
           </div>
 
-          <div className="my-4 flex flex-col items-center gap-5 sm:flex-row">
+          <div className="flex flex-col items-center gap-4 min-[600px]:flex-row">
             <ReadinessRing score={readiness.score} status={readiness.status} label={readiness.label} />
-            <div className="grid flex-1 grid-cols-1 gap-2.5 w-full">
-              {readiness.factors.map((f) => (
-                <div key={f.name} className="rounded-lg bg-slate-900/70 px-3 py-2 border border-slate-800/80">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-400">{f.name}</span>
-                    <span className="font-semibold text-white tabular">{f.value}</span>
+            <div className="flex flex-1 flex-col gap-2 w-full">
+              {readiness.factors.map((f) => {
+                const statusColor =
+                  f.status === 'good' ? 'var(--good)' : f.status === 'warn' ? 'var(--warn)' : 'var(--danger)'
+                return (
+                  <div key={f.name} className="ds-subcard px-3 py-2">
+                    <div className="flex items-center justify-between gap-2 type-caption">
+                      <span className="truncate" style={{ color: 'var(--text-secondary)' }}>{f.name}</span>
+                      <span className="font-semibold tabular whitespace-nowrap shrink-0" style={{ color: 'var(--text-primary)' }}>
+                        {f.value}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
+                      <span style={{ color: 'var(--text-tertiary)' }}>{f.detail}</span>
+                      <span className="font-semibold tabular whitespace-nowrap shrink-0" style={{ color: statusColor }}>
+                        {f.score}/100
+                      </span>
+                    </div>
                   </div>
-                  <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
-                    <span>{f.detail}</span>
-                    <span
-                      className={
-                        f.status === 'good'
-                          ? 'text-emerald-400'
-                          : f.status === 'warn'
-                          ? 'text-amber-400'
-                          : 'text-rose-400'
-                      }
-                    >
-                      {f.score}/100
-                    </span>
-                  </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
 
-          <div className="rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-2 text-xs text-slate-300">
+          <div className="ds-subcard px-3 py-2 flex flex-col gap-1">
             {readiness.guardrails.map((g, i) => (
-              <div key={i} className="flex items-start gap-2">
-                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-400" />
+              <div key={i} className="flex items-start gap-2 type-caption" style={{ color: 'var(--text-secondary)' }}>
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
                 <span>{g}</span>
               </div>
             ))}
           </div>
-        </div>
+        </section>
 
-        {/* Form KPIs + Commute Intelligence */}
-        <div className="lg:col-span-7 flex flex-col gap-4">
-          {/* 4 KPI cards */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="card p-4">
-              <div className="text-xs text-slate-400">Fitness (CTL)</div>
-              <div className="mt-1 text-2xl font-bold text-cyan-400 tabular">
+        <div className="col-m-12 col-e-14 flex flex-col gap-4">
+          {/* 4 KPI Cards (2-up compact/medium, 4-up expanded/large) */}
+          <div className="grid grid-cols-2 min-[840px]:grid-cols-4 gap-4">
+            <div className="ds-card p-4">
+              <div className="type-caption" style={{ color: 'var(--text-secondary)' }}>Fitness (CTL)</div>
+              <div className="type-kpi mt-1" style={{ color: 'var(--accent)' }}>
                 {form ? form.ctl.toFixed(1) : '—'}
               </div>
-              <div className="mt-1 text-[11px] text-slate-500">
+              <div className="type-caption mt-1 tabular" style={{ color: 'var(--text-tertiary)' }}>
                 Ramp {form ? `${form.ramp_rate >= 0 ? '+' : ''}${form.ramp_rate}/wk` : '—'}
               </div>
             </div>
-            <div className="card p-4">
-              <div className="text-xs text-slate-400">Fatigue (ATL)</div>
-              <div className="mt-1 text-2xl font-bold text-orange-400 tabular">
+            <div className="ds-card p-4">
+              <div className="type-caption" style={{ color: 'var(--text-secondary)' }}>Fatigue (ATL)</div>
+              <div className="type-kpi mt-1" style={{ color: 'var(--orange)' }}>
                 {form ? form.atl.toFixed(1) : '—'}
               </div>
-              <div className="mt-1 text-[11px] text-slate-500">
+              <div className="type-caption mt-1 tabular" style={{ color: 'var(--text-tertiary)' }}>
                 ACWR {form ? form.acwr.toFixed(2) : '—'}
               </div>
             </div>
-            <div className="card p-4">
-              <div className="text-xs text-slate-400">Form (TSB)</div>
-              <div
-                className={`mt-1 text-2xl font-bold tabular ${
-                  (form?.tsb ?? 0) >= 0
-                    ? 'text-emerald-400'
-                    : (form?.tsb ?? 0) >= -15
-                    ? 'text-amber-300'
-                    : 'text-rose-400'
-                }`}
-              >
+            <div className="ds-card p-4">
+              <div className="type-caption" style={{ color: 'var(--text-secondary)' }}>Form (TSB)</div>
+              <div className="type-kpi mt-1" style={{ color: tsbColor }}>
                 {form ? `${form.tsb >= 0 ? '+' : ''}${form.tsb.toFixed(1)}` : '—'}
               </div>
-              <div className="mt-1 text-[11px] text-slate-500">
-                {(form?.tsb ?? 0) >= 5 ? 'Fresh' : (form?.tsb ?? 0) >= -12 ? 'Optimal Zone' : 'Fatigued'}
+              <div className="type-caption mt-1" style={{ color: 'var(--text-tertiary)' }}>
+                {(form?.tsb ?? 0) >= 5 ? 'Fresh' : (form?.tsb ?? 0) >= -12 ? 'Optimal' : 'Fatigued'}
               </div>
             </div>
-            <div className="card p-4">
-              <div className="text-xs text-slate-400">Athlete FTP</div>
-              <div className="mt-1 text-2xl font-bold text-white tabular">
-                {data.athlete.ftp}
-                <span className="ml-1 text-xs font-normal text-slate-400">W</span>
+            <div className="ds-card p-4">
+              <div className="type-caption" style={{ color: 'var(--text-secondary)' }}>Active FTP</div>
+              <div className="type-kpi mt-1" style={{ color: 'var(--text-primary)' }}>
+                {Math.round(data.athlete.ftp)}
+                <span className="ml-1 type-caption" style={{ color: 'var(--text-tertiary)' }}>W</span>
               </div>
-              <div className="mt-1 text-[11px] text-slate-500 tabular">
+              <div className="type-caption mt-1 tabular" style={{ color: 'var(--text-tertiary)' }}>
                 {(data.athlete.ftp / Math.max(data.athlete.weight_kg || 75, 40)).toFixed(2)} W/kg
               </div>
             </div>
           </div>
 
-          {/* Commute vs Training Load + Strava Noise Shield */}
-          <div className="card p-4 flex-1 flex flex-col justify-between">
+          {/* Commute Decision & 7-Day Load Split */}
+          <section className="ds-card p-4 flex flex-col gap-3 flex-1 justify-between">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Bike className="h-4 w-4 text-amber-400" />
-                <h3 className="text-sm font-semibold text-white">7-Day Load Split: Commutes vs. Training</h3>
+                <Bike className="h-4 w-4" style={{ color: 'var(--warn)' }} />
+                <h2 className="type-headline" style={{ color: 'var(--text-primary)' }}>
+                  7-Day Load Split &amp; Commute Call
+                </h2>
               </div>
               <button
                 onClick={onOpenActivities}
-                className="text-xs font-medium text-cyan-400 hover:text-cyan-300"
+                className="type-caption font-semibold cursor-pointer"
+                style={{ color: 'var(--accent)' }}
               >
-                {commute_stats.commutes_kept_off_strava_28d} commutes shielded off Strava (28d) →
+                {commute_stats.commutes_kept_off_strava_28d} shielded off Strava (28d) →
               </button>
             </div>
 
-            <div className="my-3">
-              <div className="mb-1.5 flex justify-between text-xs tabular">
-                <span className="text-amber-300">
-                  Commutes: <strong>{commute_stats.last_7d.commute_tss} TSS</strong> ({commute_stats.last_7d.commute_share_pct}% · {commute_stats.last_7d.commute_km} km)
+            <div>
+              <div className="mb-2 flex flex-wrap justify-between gap-1 type-caption tabular">
+                <span style={{ color: 'var(--warn)' }}>
+                  Commutes: <strong>{Math.round(commute_stats.last_7d.commute_tss)} TSS</strong> ({commute_stats.last_7d.commute_share_pct}% · {commute_stats.last_7d.commute_km} km)
                 </span>
-                <span className="text-cyan-300">
-                  Training/Zwift: <strong>{commute_stats.last_7d.training_tss} TSS</strong> ({commute_stats.last_7d.training_hours}h)
+                <span style={{ color: 'var(--accent)' }}>
+                  Training / Zwift: <strong>{Math.round(commute_stats.last_7d.training_tss)} TSS</strong> ({commute_stats.last_7d.training_hours} h)
                 </span>
               </div>
-              <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="flex h-2.5 w-full overflow-hidden rounded-full"
+                style={{ backgroundColor: 'var(--bg-raised)' }}
+              >
                 <div
-                  className="bg-gradient-to-r from-amber-500 to-amber-400"
-                  style={{ width: `${Math.min(100, commute_stats.last_7d.commute_share_pct)}%` }}
+                  style={{
+                    width: `${Math.min(100, commute_stats.last_7d.commute_share_pct)}%`,
+                    backgroundColor: 'var(--warn)',
+                  }}
                 />
                 <div
-                  className="bg-gradient-to-r from-cyan-500 to-blue-500"
-                  style={{ width: `${Math.max(0, 100 - commute_stats.last_7d.commute_share_pct)}%` }}
+                  style={{
+                    width: `${Math.max(0, 100 - commute_stats.last_7d.commute_share_pct)}%`,
+                    backgroundColor: 'var(--accent)',
+                  }}
                 />
               </div>
             </div>
 
-            {/* Explicit Commute Go / Easy-or-Skip / Skip Advisory */}
             {commute_advisory && (
               <div
-                className={`mb-2.5 rounded-xl px-3.5 py-2.5 text-xs border ${
-                  commute_advisory.verdict === 'skip'
-                    ? 'border-rose-500/45 bg-rose-950/40 text-rose-100'
-                    : commute_advisory.verdict === 'caution'
-                    ? 'border-amber-500/45 bg-amber-950/35 text-amber-100'
-                    : commute_advisory.verdict === 'go'
-                    ? 'border-emerald-500/35 bg-emerald-950/25 text-emerald-100'
-                    : 'border-slate-700 bg-slate-900/60 text-slate-300'
-                }`}
+                className="rounded-[8px] px-3 py-2.5 type-caption"
+                style={{
+                  backgroundColor:
+                    commute_advisory.verdict === 'skip'
+                      ? 'var(--danger-soft)'
+                      : commute_advisory.verdict === 'caution'
+                      ? 'var(--warn-soft)'
+                      : commute_advisory.verdict === 'go'
+                      ? 'var(--good-soft)'
+                      : 'var(--bg-raised)',
+                  border: `1px solid ${
+                    commute_advisory.verdict === 'skip'
+                      ? 'var(--danger-border)'
+                      : commute_advisory.verdict === 'caution'
+                      ? 'var(--warn-border)'
+                      : commute_advisory.verdict === 'go'
+                      ? 'var(--good-border)'
+                      : 'var(--border-subtle)'
+                  }`,
+                  color: 'var(--text-primary)',
+                }}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-bold">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
                     {commute_advisory.verdict === 'skip' ? (
-                      <ShieldAlert className="h-4 w-4 text-rose-400" />
+                      <ShieldAlert className="h-4 w-4" style={{ color: 'var(--danger)' }} />
                     ) : commute_advisory.verdict === 'caution' ? (
-                      <AlertTriangle className="h-4 w-4 text-amber-400" />
+                      <AlertTriangle className="h-4 w-4" style={{ color: 'var(--warn)' }} />
                     ) : (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                      <CheckCircle2 className="h-4 w-4" style={{ color: 'var(--good)' }} />
                     )}
-                    Today&apos;s Commute Call: {commute_advisory.headline}
+                    Commute Call: {commute_advisory.headline}
                   </span>
                   {commute_advisory.max_commute_watts !== null && (
-                    <span className="rounded-full bg-slate-950/60 px-2 py-0.5 text-[11px] font-semibold tabular">
+                    <span className="ds-pill tabular">
                       {commute_advisory.max_commute_watts === 0
                         ? `Save ~${commute_advisory.est_roundtrip_tss} TSS`
                         : `Cap ≤ ${commute_advisory.max_commute_watts} W`}
                     </span>
                   )}
                 </div>
-                <p className="mt-1 opacity-90 leading-relaxed">{commute_advisory.reason}</p>
+                <p className="mt-1" style={{ color: 'var(--text-secondary)' }}>
+                  {commute_advisory.reason}
+                </p>
               </div>
             )}
 
             <div
-              className={`rounded-lg px-3 py-2 text-xs flex items-start gap-2 border ${
-                commute_stats.creep_detected
-                  ? 'border-amber-500/35 bg-amber-950/30 text-amber-200'
-                  : 'border-emerald-500/25 bg-emerald-950/20 text-emerald-200'
-              }`}
+              className="rounded-[8px] px-3 py-2 flex items-start gap-2 type-caption"
+              style={{
+                backgroundColor: commute_stats.creep_detected ? 'var(--warn-soft)' : 'var(--good-soft)',
+                border: `1px solid ${commute_stats.creep_detected ? 'var(--warn-border)' : 'var(--good-border)'}`,
+                color: 'var(--text-secondary)',
+              }}
             >
               {commute_stats.creep_detected ? (
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--warn)' }} />
               ) : (
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400 mt-0.5" />
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--good)' }} />
               )}
               <span>{commute_stats.creep_message}</span>
             </div>
-          </div>
+          </section>
 
-          {/* 1-Tap Morning Check-In */}
-          <div className="card p-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-              <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Quick Morning Feel Check-In
+          {/* Morning Feel Check-In */}
+          <section className="ds-card p-4">
+            <div className="flex flex-col gap-3 min-[840px]:flex-row min-[840px]:items-center min-[840px]:justify-between">
+              <div className="type-micro" style={{ color: 'var(--text-tertiary)' }}>
+                Morning Feel Check-In
               </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:flex sm:flex-wrap sm:items-center sm:gap-4 text-xs">
-                <label className="flex items-center justify-between sm:justify-start gap-2 text-slate-300">
-                  <span className="w-16 sm:w-auto">Legs</span>
-                  <input
-                    type="range"
-                    min={1}
-                    max={5}
-                    value={legs}
-                    onChange={(e) => setLegs(Number(e.target.value))}
-                    className="flex-1 sm:w-16 accent-cyan-400"
-                  />
-                  <span className="w-5 text-right font-bold text-white tabular">{legs}</span>
-                </label>
-                <label className="flex items-center justify-between sm:justify-start gap-2 text-slate-300">
-                  <span className="w-16 sm:w-auto">Energy</span>
-                  <input
-                    type="range"
-                    min={1}
-                    max={5}
-                    value={energy}
-                    onChange={(e) => setEnergy(Number(e.target.value))}
-                    className="flex-1 sm:w-16 accent-cyan-400"
-                  />
-                  <span className="w-5 text-right font-bold text-white tabular">{energy}</span>
-                </label>
-                <label className="flex items-center justify-between sm:justify-start gap-2 text-slate-300">
-                  <span className="w-16 sm:w-auto">Soreness</span>
-                  <input
-                    type="range"
-                    min={1}
-                    max={5}
-                    value={soreness}
-                    onChange={(e) => setSoreness(Number(e.target.value))}
-                    className="flex-1 sm:w-16 accent-amber-400"
-                  />
-                  <span className="w-5 text-right font-bold text-white tabular">{soreness}</span>
-                </label>
-                <button
-                  onClick={handleCheckin}
-                  className="mt-1 sm:mt-0 w-full sm:w-auto rounded-lg bg-slate-800 px-3.5 py-2 sm:py-1.5 text-xs font-semibold text-cyan-300 hover:bg-slate-700 border border-slate-700"
-                >
-                  {checkinSaved ? 'Saved ✓' : 'Update Score'}
+              <div className="flex flex-col gap-3 min-[600px]:flex-row min-[600px]:flex-wrap min-[600px]:items-center min-[600px]:gap-4 type-caption">
+                {[
+                  { label: 'Legs', val: legs, set: setLegs, accent: 'var(--accent)' },
+                  { label: 'Energy', val: energy, set: setEnergy, accent: 'var(--accent)' },
+                  { label: 'Soreness', val: soreness, set: setSoreness, accent: 'var(--warn)' },
+                ].map((sl) => (
+                  <label key={sl.label} className="flex items-center justify-between gap-2 min-[600px]:justify-start" style={{ color: 'var(--text-secondary)' }}>
+                    <span className="w-16 min-[600px]:w-auto">{sl.label}</span>
+                    <input
+                      type="range"
+                      min={1}
+                      max={5}
+                      value={sl.val}
+                      onChange={(e) => sl.set(Number(e.target.value))}
+                      className="flex-1 min-[600px]:w-20"
+                      style={{ accentColor: sl.accent }}
+                    />
+                    <span className="w-4 text-right font-semibold tabular" style={{ color: 'var(--text-primary)' }}>
+                      {sl.val}
+                    </span>
+                  </label>
+                ))}
+                <button onClick={handleCheckin} className="ds-btn ds-btn-secondary w-full min-[600px]:w-auto">
+                  {checkinSaved ? 'Saved' : 'Update Score'}
                 </button>
               </div>
             </div>
-          </div>
+          </section>
         </div>
       </div>
 
-      {/* Main Row: AI Morning Briefing + Today's Prescribed Workout */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* AI Morning & Evening Coaching Briefings */}
-        <div className="card p-5 lg:col-span-7 flex flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800/80">
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-cyan-500/15 text-cyan-400">
+      {/* Row 2: AI Morning/Evening Briefing (14 cols) + Today's Session (10 cols) */}
+      <div className="ds-grid">
+        <section className="ds-card p-4 min-[600px]:p-6 col-m-12 col-e-14 flex flex-col gap-4">
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 pb-3"
+            style={{ borderBottom: '1px solid var(--border-subtle)' }}
+          >
+            <div className="flex items-center gap-3">
+              <div
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px]"
+                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+              >
                 <Sparkles className="h-4 w-4" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-white">
-                  {briefingTab === 'morning' ? 'AI Coach Morning Briefing' : 'AI Coach Evening Recap & Tomorrow Prep'}
-                </h3>
-                <p className="text-[11px] text-slate-400">
+                <h2 className="type-title-2" style={{ color: 'var(--text-primary)' }}>
+                  {briefingTab === 'morning' ? 'AI Coach Morning Briefing' : 'Evening Recap & Tomorrow Prep'}
+                </h2>
+                <p className="type-caption" style={{ color: 'var(--text-tertiary)' }}>
                   {activeBriefing
-                    ? `Generated by ${activeBriefing.model}${activeBriefing.cached ? ' (cached)' : ''}`
-                    : 'Powered by your local Qwen4-35B-A3B server'}
+                    ? `Model: ${activeBriefing.model}${activeBriefing.cached ? ' (cached)' : ''}`
+                    : 'Local Qwen4-35B-A3B coaching summary'}
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <div className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-[11px]">
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="ds-segmented" role="tablist" aria-label="Briefing period">
                 <button
+                  role="tab"
+                  aria-selected={briefingTab === 'morning'}
                   onClick={() => setBriefingTab('morning')}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold cursor-pointer ${
-                    briefingTab === 'morning' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
-                  }`}
+                  className="ds-segmented-btn"
                 >
-                  <Sun className="h-3 w-3" /> Morning
+                  <Sun className="h-3.5 w-3.5" />
+                  Morning
                 </button>
                 <button
+                  role="tab"
+                  aria-selected={briefingTab === 'evening'}
                   onClick={() => setBriefingTab('evening')}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold cursor-pointer ${
-                    briefingTab === 'evening' ? 'bg-indigo-500 text-white' : 'text-slate-400 hover:text-white'
-                  }`}
+                  className="ds-segmented-btn"
                 >
-                  <Moon className="h-3 w-3" /> Evening
+                  <Moon className="h-3.5 w-3.5" />
+                  Evening
                 </button>
               </div>
               <button
                 onClick={() => handleGenerateBriefing(Boolean(activeBriefing))}
                 disabled={briefingLoading}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 cursor-pointer"
+                className="ds-btn ds-btn-primary"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${briefingLoading ? 'animate-spin' : ''}`} />
-                {briefingLoading ? 'Coaching...' : activeBriefing ? 'Regenerate' : 'Generate'}
+                {briefingLoading ? 'Coaching…' : activeBriefing ? 'Regenerate' : 'Generate'}
               </button>
             </div>
           </div>
 
-          <div className="mt-4 flex-1">
-            {briefingErr && (
-              <div className="mb-3 rounded-lg border border-rose-500/40 bg-rose-950/30 p-3 text-xs text-rose-200">
-                {briefingErr}
-              </div>
-            )}
-            {activeBriefing ? (
-              <MarkdownBlock content={activeBriefing.content} reasoning={activeBriefing.reasoning_content} />
-            ) : (
-              <div className="flex flex-col items-start justify-center rounded-xl border border-dashed border-slate-700/80 bg-slate-900/40 p-5">
-                <div className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
-                  {briefingTab === 'morning' ? `Deterministic Focus: ${next_focus.phase}` : 'Evening Recap & Tomorrow Prep'}
-                </div>
-                <p className="mt-1.5 text-sm text-slate-300 leading-relaxed">
-                  {briefingTab === 'morning'
-                    ? next_focus.rationale
-                    : 'Reviews today’s completed commutes & workouts, guides tonight’s sleep/recovery, and sets tomorrow’s workout & commute plan.'}
-                </p>
-                {briefingTab === 'morning' && (
-                  <p className="mt-2 text-xs text-amber-300/90">
-                    <strong>Commute Pacing:</strong> {next_focus.commute_pacing_tip}
-                  </p>
-                )}
-                <button
-                  onClick={() => handleGenerateBriefing(false)}
-                  disabled={briefingLoading}
-                  className="mt-4 inline-flex items-center gap-2 rounded-lg bg-cyan-500/15 border border-cyan-500/40 px-3.5 py-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/25"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  {briefingTab === 'morning'
-                    ? 'Ask Local Qwen4-35B-A3B for Morning Briefing'
-                    : 'Generate Tonight’s Evening Briefing'}
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
+          {briefingErr && (
+            <div
+              role="alert"
+              className="rounded-[8px] p-3 type-caption"
+              style={{
+                backgroundColor: 'var(--danger-soft)',
+                border: '1px solid var(--danger-border)',
+                color: 'var(--danger)',
+              }}
+            >
+              {briefingErr}
+            </div>
+          )}
 
-        {/* Today's Recommended Structured Workout */}
-        <div className="card p-5 lg:col-span-5 flex flex-col justify-between">
-          <div>
+          {activeBriefing ? (
+            <MarkdownBlock content={activeBriefing.content} reasoning={activeBriefing.reasoning_content} />
+          ) : (
+            <div
+              className="rounded-[12px] p-4 flex flex-col items-start gap-2"
+              style={{
+                backgroundColor: 'var(--bg-raised)',
+                border: '1px dashed var(--border-strong)',
+              }}
+            >
+              <div className="type-micro" style={{ color: 'var(--accent)' }}>
+                {briefingTab === 'morning' ? `Deterministic Focus · ${next_focus.phase}` : 'Evening Recap & Tomorrow Prep'}
+              </div>
+              <p className="type-body" style={{ color: 'var(--text-secondary)' }}>
+                {briefingTab === 'morning'
+                  ? next_focus.rationale
+                  : 'Summarizes today’s completed commutes & training load, guides tonight’s sleep/recovery, and previews tomorrow’s workout.'}
+              </p>
+              {briefingTab === 'morning' && (
+                <p className="type-caption" style={{ color: 'var(--warn)' }}>
+                  <strong>Commute Pacing:</strong> {next_focus.commute_pacing_tip}
+                </p>
+              )}
+              <button
+                onClick={() => handleGenerateBriefing(false)}
+                disabled={briefingLoading}
+                className="ds-btn ds-btn-accent-soft mt-2"
+              >
+                <Sparkles className="h-4 w-4" />
+                {briefingTab === 'morning' ? 'Generate Morning Briefing' : 'Generate Evening Briefing'}
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* Today's Recommended Session */}
+        <section className="ds-card p-4 min-[600px]:p-6 col-m-12 col-e-10 flex flex-col justify-between gap-4">
+          <div className="flex flex-col gap-3">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                <span className="ds-pill ds-pill-warn">
                   <Zap className="h-3 w-3" />
-                  Recommended Today · {recommended_workout.zone_focus.replace('_', ' ')}
-                </div>
-                <h3 className="mt-2 text-lg font-bold text-white">{recommended_workout.title}</h3>
+                  Recommended · {recommended_workout.zone_focus.replace('_', ' ')}
+                </span>
+                <h2 className="type-title-2 mt-2" style={{ color: 'var(--text-primary)' }}>
+                  {recommended_workout.title}
+                </h2>
               </div>
               {recommended_workout.level && (
-                <div className="rounded-lg bg-slate-800/90 px-2.5 py-1 text-right border border-slate-700">
-                  <div className="text-[10px] uppercase text-slate-400">Level</div>
-                  <div className="text-sm font-bold text-cyan-300 tabular">{recommended_workout.level.toFixed(1)}</div>
+                <div className="ds-subcard px-3 py-1.5 text-right shrink-0">
+                  <div className="type-micro" style={{ color: 'var(--text-tertiary)' }}>Level</div>
+                  <div className="type-headline tabular" style={{ color: 'var(--accent)' }}>
+                    {recommended_workout.level.toFixed(1)}
+                  </div>
                 </div>
               )}
             </div>
 
-            <p className="mt-2 text-xs leading-relaxed text-slate-400">
+            <p className="type-caption" style={{ color: 'var(--text-secondary)' }}>
               {recommended_workout.description}
             </p>
 
-            <div className="my-4 grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-lg bg-slate-900/70 p-2 border border-slate-800">
-                <div className="text-[11px] text-slate-400">Duration</div>
-                <div className="text-sm font-bold text-white tabular">{recommended_workout.duration_min} min</div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="ds-subcard p-2.5">
+                <div className="type-caption" style={{ color: 'var(--text-tertiary)' }}>Duration</div>
+                <div className="type-headline tabular mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                  {recommended_workout.duration_min} min
+                </div>
               </div>
-              <div className="rounded-lg bg-slate-900/70 p-2 border border-slate-800">
-                <div className="text-[11px] text-slate-400">Target TSS</div>
-                <div className="text-sm font-bold text-amber-300 tabular">{recommended_workout.target_tss}</div>
+              <div className="ds-subcard p-2.5">
+                <div className="type-caption" style={{ color: 'var(--text-tertiary)' }}>Target TSS</div>
+                <div className="type-headline tabular mt-0.5" style={{ color: 'var(--warn)' }}>
+                  {Math.round(recommended_workout.target_tss)}
+                </div>
               </div>
-              <div className="rounded-lg bg-slate-900/70 p-2 border border-slate-800">
-                <div className="text-[11px] text-slate-400">Intensity (IF)</div>
-                <div className="text-sm font-bold text-cyan-300 tabular">{recommended_workout.intensity_factor}</div>
+              <div className="ds-subcard p-2.5">
+                <div className="type-caption" style={{ color: 'var(--text-tertiary)' }}>Intensity</div>
+                <div className="type-headline tabular mt-0.5" style={{ color: 'var(--accent)' }}>
+                  IF {recommended_workout.intensity_factor}
+                </div>
               </div>
             </div>
 
-            <div className="rounded-xl bg-slate-950/60 p-3 border border-slate-800/80">
-              <WorkoutChart steps={recommended_workout.chart_steps} height={105} />
+            <div className="ds-subcard p-3">
+              <WorkoutChart steps={recommended_workout.chart_steps} height={100} />
             </div>
           </div>
 
-          <div className="mt-4 space-y-2">
+          <div className="flex flex-col gap-2">
             <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => handleScheduleToday(true)}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:opacity-95 cursor-pointer"
-              >
-                <Send className="h-3.5 w-3.5" />
-                Push to Intervals.icu (Garmin/Zwift)
+              <button onClick={() => handleScheduleToday(true)} className="ds-btn ds-btn-primary flex-1">
+                <Send className="h-4 w-4" />
+                Push to Intervals.icu
               </button>
-              <a
-                href={`/api/workouts/${recommended_workout.id}/zwo`}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 border border-slate-700"
-              >
-                <Download className="h-3.5 w-3.5" />
+              <a href={`/api/workouts/${recommended_workout.id}/zwo`} className="ds-btn ds-btn-secondary">
+                <Download className="h-4 w-4" />
                 .ZWO
               </a>
             </div>
             {pushStatus && (
-              <div className="text-xs text-cyan-300">{pushStatus}</div>
+              <div role="status" aria-live="polite" className="type-caption" style={{ color: 'var(--accent)' }}>
+                {pushStatus}
+              </div>
             )}
             {todayStrength && (
-              <div className="mt-3 rounded-xl border border-purple-500/30 bg-purple-950/20 p-3">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="inline-flex items-center gap-1.5 font-bold text-purple-300">
+              <div
+                className="rounded-[8px] p-3 mt-1"
+                style={{ backgroundColor: 'var(--purple-soft)', border: '1px solid var(--purple-border)' }}
+              >
+                <div className="flex items-center justify-between type-caption">
+                  <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: 'var(--purple)' }}>
                     <Dumbbell className="h-3.5 w-3.5" />
                     Also Today: {todayStrength.title}
                   </span>
-                  <span className="text-slate-400 tabular">{todayStrength.duration_min}m</span>
+                  <span className="tabular" style={{ color: 'var(--text-secondary)' }}>
+                    {todayStrength.duration_min}m
+                  </span>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-400">{todayStrength.description}</p>
+                <p className="type-caption mt-1" style={{ color: 'var(--text-secondary)' }}>
+                  {todayStrength.description}
+                </p>
               </div>
             )}
           </div>
-        </div>
+        </section>
       </div>
 
-      {/* Recent Rides Quick Strip */}
-      <div className="card p-5">
-        <div className="mb-3 flex items-center justify-between">
+      {/* Row 3: Recent Rides Quick Strip */}
+      <section className="ds-card p-4 min-[600px]:p-6">
+        <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <ActivityIcon className="h-4 w-4 text-cyan-400" />
-            <h3 className="text-sm font-bold text-white">Recent Rides</h3>
+            <ActivityIcon className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+            <h2 className="type-headline" style={{ color: 'var(--text-primary)' }}>Recent Rides</h2>
           </div>
           <button
             onClick={onOpenActivities}
-            className="text-xs font-medium text-cyan-400 hover:text-cyan-300"
+            className="type-caption font-semibold cursor-pointer"
+            style={{ color: 'var(--accent)' }}
           >
-            Open Activity Feed &amp; Strava Router →
+            Open Rides &amp; Commute Stats →
           </button>
         </div>
-        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-4">
-          {data.recent_activities.slice(0, 4).map((a) => (
-            <div
-              key={a.id}
-              onClick={onOpenActivities}
-              className="cursor-pointer rounded-xl border border-slate-800 bg-slate-900/60 p-3 hover:border-cyan-500/40 transition-colors"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                    a.category === 'commute'
-                      ? 'bg-amber-500/15 text-amber-300'
-                      : a.category === 'zwift'
-                      ? 'bg-orange-500/15 text-orange-300'
-                      : a.category === 'commute_extended'
-                      ? 'bg-purple-500/15 text-purple-300'
-                      : 'bg-cyan-500/15 text-cyan-300'
-                  }`}
-                >
-                  {a.category.replace('_', ' ')}
-                </span>
-                <span className="text-[11px] text-slate-500 tabular">{a.date_key}</span>
-              </div>
-              <div className="mt-1.5 truncate text-sm font-semibold text-white">{a.name}</div>
-              <div className="mt-2 flex items-center justify-between text-xs text-slate-400 tabular">
-                <span>{(a.distance_m / 1000).toFixed(1)} km</span>
-                <span>{Math.round(a.moving_time_s / 60)}m</span>
-                <span className="inline-flex items-center gap-0.5 text-amber-300 font-semibold">
-                  <Flame className="h-3 w-3" /> {Math.round(a.tss)} TSS
-                </span>
-              </div>
-            </div>
-          ))}
+        <div className="grid grid-cols-1 min-[600px]:grid-cols-2 min-[1200px]:grid-cols-4 gap-3">
+          {data.recent_activities.slice(0, 4).map((a) => {
+            const pillCls =
+              a.category === 'commute'
+                ? 'ds-pill ds-pill-warn'
+                : a.category === 'zwift'
+                ? 'ds-pill ds-pill-orange'
+                : a.category === 'commute_extended'
+                ? 'ds-pill ds-pill-purple'
+                : 'ds-pill ds-pill-accent'
+            return (
+              <button
+                key={a.id}
+                onClick={onOpenActivities}
+                className="ds-subcard p-3 text-left transition-colors cursor-pointer hover:border-[var(--accent-border)]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className={pillCls}>{a.category.replace('_', ' ')}</span>
+                  <span className="type-caption tabular" style={{ color: 'var(--text-tertiary)' }}>
+                    {a.date_key}
+                  </span>
+                </div>
+                <div className="type-headline mt-2 truncate" style={{ color: 'var(--text-primary)' }}>
+                  {a.name}
+                </div>
+                <div className="mt-2 flex items-center justify-between type-caption tabular" style={{ color: 'var(--text-secondary)' }}>
+                  <span>{(a.distance_m / 1000).toFixed(1)} km</span>
+                  <span>{Math.round(a.moving_time_s / 60)} min</span>
+                  <span className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--warn)' }}>
+                    <Flame className="h-3.5 w-3.5" /> {Math.round(a.tss)} TSS
+                  </span>
+                </div>
+              </button>
+            )
+          })}
         </div>
-      </div>
+      </section>
     </div>
   )
 }

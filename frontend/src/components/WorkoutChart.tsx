@@ -15,7 +15,7 @@ export const WorkoutChart: React.FC<{
   steps: WorkoutChartStep[]
   height?: number
   compact?: boolean
-}> = ({ steps, height = 110, compact = false }) => {
+}> = ({ steps, height = 104, compact = false }) => {
   if (!steps.length) return null
   const totalMin = steps.reduce((acc, s) => acc + s.duration_min, 0) || 1
   const maxPct = Math.max(125, ...steps.map((s) => Math.max(s.pct_ftp, s.pct_ftp_end) + 8))
@@ -28,14 +28,15 @@ export const WorkoutChart: React.FC<{
         className="w-full overflow-visible"
         style={{ height }}
         preserveAspectRatio="none"
+        role="img"
+        aria-label={`Structured workout profile (${Math.round(totalMin)} minutes)`}
       >
-        {/* 100% FTP reference line */}
         <line
           x1={0}
           x2={600}
           y1={ftpY}
           y2={ftpY}
-          stroke="rgba(248, 250, 252, 0.22)"
+          stroke="var(--border-strong)"
           strokeDasharray="4 4"
           strokeWidth={1}
         />
@@ -54,8 +55,8 @@ export const WorkoutChart: React.FC<{
               points={pts}
               fill={fill}
               fillOpacity={0.88}
-              stroke="rgba(9,13,22,0.5)"
-              strokeWidth={0.6}
+              stroke="var(--bg-surface)"
+              strokeWidth={0.8}
             >
               <title>{`${s.label}: ${s.duration_min}m @ ${s.pct_ftp}% FTP (${s.watts}W)`}</title>
             </polygon>
@@ -63,9 +64,9 @@ export const WorkoutChart: React.FC<{
         })}
       </svg>
       {!compact && (
-        <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400 tabular">
+        <div className="mt-2 flex items-center justify-between type-caption tabular" style={{ color: 'var(--text-tertiary)' }}>
           <span>0m</span>
-          <span className="text-slate-500">Dashed line = 100% FTP</span>
+          <span>Dashed line = 100% FTP</span>
           <span>{Math.round(totalMin)}m</span>
         </div>
       )}

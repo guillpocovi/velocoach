@@ -55,34 +55,46 @@ export const CoachChatView: React.FC = () => {
   }
 
   return (
-    <div className="card flex h-[calc(100dvh-10.5rem)] min-h-[460px] lg:h-[calc(100vh-8rem)] flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-cyan-500/15 text-cyan-400">
+    <section className="ds-card flex h-[calc(100dvh-160px)] min-h-[460px] min-[840px]:h-[calc(100vh-140px)] flex-col overflow-hidden">
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 px-4 min-[600px]:px-6 py-4"
+        style={{ borderBottom: '1px solid var(--border-subtle)' }}
+      >
+        <div className="flex items-center gap-3">
+          <div
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px]"
+            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+          >
             <Sparkles className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-sm font-bold text-white">VeloCoach Interactive Chat</h2>
-            <p className="text-[11px] text-slate-400">
-              Grounded in your live CTL/ATL/TSB, HRV readiness, Progression Levels &amp; commute history
+            <h2 className="type-title-2" style={{ color: 'var(--text-primary)' }}>
+              VeloCoach Interactive Chat
+            </h2>
+            <p className="type-caption" style={{ color: 'var(--text-secondary)' }}>
+              Grounded in live CTL/ATL/TSB, HRV readiness, FTP detection &amp; commute load
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300">
+        <div className="flex flex-wrap items-center gap-2">
+          <label
+            className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 rounded-[8px] px-3 type-caption font-semibold"
+            style={{
+              backgroundColor: deepThink ? 'var(--purple-soft)' : 'var(--bg-raised)',
+              border: `1px solid ${deepThink ? 'var(--purple-border)' : 'var(--border-default)'}`,
+              color: deepThink ? 'var(--purple)' : 'var(--text-secondary)',
+            }}
+          >
             <input
               type="checkbox"
               checked={deepThink}
               onChange={(e) => setDeepThink(e.target.checked)}
-              className="accent-purple-500"
+              style={{ accentColor: 'var(--purple)' }}
             />
-            <BrainCircuit className="h-3.5 w-3.5 text-purple-400" />
+            <BrainCircuit className="h-4 w-4" />
             <span>Deep Think (35B-think)</span>
           </label>
-          <button
-            onClick={clear}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-800 px-2.5 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-white"
-          >
+          <button onClick={clear} className="ds-btn-sm ds-btn-secondary">
             <Trash2 className="h-3.5 w-3.5" />
             Clear
           </button>
@@ -90,19 +102,22 @@ export const CoachChatView: React.FC = () => {
       </div>
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto p-5 space-y-4">
+      <div className="flex-1 overflow-y-auto p-4 min-[600px]:p-6 flex flex-col gap-4">
         {messages.length === 0 && (
-          <div className="mx-auto max-w-2xl py-8 text-center">
-            <h3 className="text-base font-bold text-white">Ask your cycling coach anything</h3>
-            <p className="mt-1 text-xs text-slate-400">
-              Every reply automatically reads your latest readiness score, PMC form, and recent commutes.
+          <div className="mx-auto max-w-2xl py-6 text-center">
+            <h3 className="type-title-2" style={{ color: 'var(--text-primary)' }}>
+              Ask your cycling coach anything
+            </h3>
+            <p className="type-caption mt-1" style={{ color: 'var(--text-secondary)' }}>
+              Every reply reads your latest readiness score, FTP forecast, and recent commutes automatically.
             </p>
-            <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-2 text-left">
+            <div className="mt-5 grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 text-left">
               {QUICK_PROMPTS.map((q) => (
                 <button
                   key={q}
                   onClick={() => send(q)}
-                  className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-xs text-slate-300 hover:border-cyan-500/40 hover:text-white transition-colors"
+                  className="ds-subcard p-3.5 type-caption text-left cursor-pointer transition-colors hover:border-[var(--accent-border)]"
+                  style={{ color: 'var(--text-primary)' }}
                 >
                   {q}
                 </button>
@@ -114,23 +129,24 @@ export const CoachChatView: React.FC = () => {
         {messages.map((m) => (
           <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
             <div
-              className={`max-w-3xl rounded-2xl px-4 py-3 ${
+              className="max-w-3xl rounded-[16px] px-4 py-3"
+              style={
                 m.role === 'user'
-                  ? 'bg-cyan-500 text-slate-950 font-medium text-sm'
-                  : 'border border-slate-800 bg-slate-900/80 text-slate-200'
-              }`}
+                  ? { backgroundColor: 'var(--accent)', color: 'var(--text-on-accent)' }
+                  : { backgroundColor: 'var(--bg-raised)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }
+              }
             >
               {m.role === 'assistant' ? (
                 <>
                   {m.model && (
-                    <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-cyan-400">
+                    <div className="type-micro mb-1.5" style={{ color: 'var(--accent)' }}>
                       {m.model}
                     </div>
                   )}
                   <MarkdownBlock content={m.content} reasoning={m.reasoning_content} />
                 </>
               ) : (
-                m.content
+                <span className="type-body font-medium">{m.content}</span>
               )}
             </div>
           </div>
@@ -138,44 +154,48 @@ export const CoachChatView: React.FC = () => {
 
         {sending && (
           <div className="flex justify-start">
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 px-4 py-3 text-xs text-cyan-300 animate-pulse">
-              {deepThink ? 'Qwen4-35B-A3B-think is reasoning through your training data...' : 'Qwen4-35B-A3B is analyzing your form...'}
+            <div
+              className="rounded-[16px] px-4 py-3 type-caption animate-pulse"
+              style={{ backgroundColor: 'var(--bg-raised)', border: '1px solid var(--border-subtle)', color: 'var(--accent)' }}
+            >
+              {deepThink ? 'Qwen4-35B-A3B-think is reasoning through your training data…' : 'Qwen4-35B-A3B is analyzing your form…'}
             </div>
           </div>
         )}
 
         {error && (
-          <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-3 text-xs text-rose-200">
+          <div
+            role="alert"
+            className="rounded-[8px] p-3 type-caption"
+            style={{ backgroundColor: 'var(--danger-soft)', border: '1px solid var(--danger-border)', color: 'var(--danger)' }}
+          >
             {error}
           </div>
         )}
         <div ref={endRef} />
       </div>
 
-      {/* Input */}
+      {/* Input bar */}
       <form
         onSubmit={(e) => {
           e.preventDefault()
           send(input)
         }}
-        className="flex items-center gap-2 border-t border-slate-800 bg-slate-950/60 p-3.5"
+        className="flex items-center gap-2 p-3 min-[600px]:p-4"
+        style={{ backgroundColor: 'var(--bg-raised)', borderTop: '1px solid var(--border-subtle)' }}
       >
         <input
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask about form, FTP focus, commute pacing, or Zwift workout swaps..."
-          className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+          placeholder="Ask about form, FTP focus, commute pacing, or Zwift swaps…"
+          className="ds-input flex-1 !min-h-[44px]"
         />
-        <button
-          type="submit"
-          disabled={sending || !input.trim()}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
-        >
+        <button type="submit" disabled={sending || !input.trim()} className="ds-btn ds-btn-primary">
           <Send className="h-4 w-4" />
           Send
         </button>
       </form>
-    </div>
+    </section>
   )
 }

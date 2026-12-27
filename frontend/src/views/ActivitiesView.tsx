@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react'
 import {
+  AlertCircle,
   BarChart3,
   Bike,
   Check,
   CheckCircle2,
+  Clock,
   Download,
   ExternalLink,
   EyeOff,
@@ -20,34 +22,34 @@ import { MarkdownBlock } from '../components/MarkdownBlock'
 import { TrainingLogPanel } from '../components/TrainingLogPanel'
 import { CommuteStatsPanel } from '../components/CommuteStatsPanel'
 
-const CAT_BADGE: Record<string, string> = {
-  commute: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  commute_extended: 'bg-purple-500/15 text-purple-300 border-purple-500/30',
-  zwift: 'bg-orange-500/15 text-orange-300 border-orange-500/30',
-  training: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
-  recovery: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  strength: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30',
+const CAT_PILL: Record<string, string> = {
+  commute: 'ds-pill ds-pill-warn',
+  commute_extended: 'ds-pill ds-pill-purple',
+  zwift: 'ds-pill ds-pill-orange',
+  training: 'ds-pill ds-pill-accent',
+  recovery: 'ds-pill ds-pill-good',
+  strength: 'ds-pill ds-pill-purple',
 }
 
 function StravaBadge({ status }: { status: Activity['strava_status'] }) {
   switch (status) {
     case 'not_eligible':
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium text-slate-300 border border-slate-700">
-          <EyeOff className="h-3 w-3 text-amber-400" />
+        <span className="ds-pill">
+          <EyeOff className="h-3 w-3" style={{ color: 'var(--warn)' }} />
           Kept off Strava
         </span>
       )
     case 'uploaded':
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 border border-emerald-500/30">
+        <span className="ds-pill ds-pill-good">
           <CheckCircle2 className="h-3 w-3" />
-          Uploaded to Strava
+          Uploaded
         </span>
       )
     case 'already_on_strava':
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-orange-300 border border-orange-500/30">
+        <span className="ds-pill ds-pill-orange">
           <CheckCircle2 className="h-3 w-3" />
           On Strava
         </span>
@@ -55,19 +57,17 @@ function StravaBadge({ status }: { status: Activity['strava_status'] }) {
     case 'pending_review':
     case 'queued':
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-300 border border-cyan-500/30">
+        <span className="ds-pill ds-pill-accent">
+          <Clock className="h-3 w-3" />
           Ready for Strava
         </span>
       )
     case 'skipped':
-      return (
-        <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] text-slate-400">
-          Skipped
-        </span>
-      )
+      return <span className="ds-pill">Skipped</span>
     default:
       return (
-        <span className="rounded-full bg-rose-500/15 px-2.5 py-0.5 text-[11px] text-rose-300">
+        <span className="ds-pill ds-pill-danger">
+          <AlertCircle className="h-3 w-3" />
           Upload Error
         </span>
       )
@@ -107,6 +107,15 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
     load(filter, days)
   }, [filter, days])
 
+  useEffect(() => {
+    if (!selected) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelected(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selected])
+
   const openActivityById = async (id: string) => {
     const found = activities.find((a) => a.id === id)
     if (found) {
@@ -114,8 +123,7 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
       return
     }
     try {
-      const fetched = await api.getActivity(id)
-      setSelected(fetched)
+      setSelected(await api.getActivity(id))
     } catch {
       // ignore
     }
@@ -129,7 +137,6 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
   }
 
   const handleTypeChange = async (act: Activity, activity_type: string) => {
-    // Also clean default Garmin name if switching Gravel <-> Road
     let nextName = act.name
     if (activity_type === 'Ride' && /gravel\/unpaved cycling/i.test(nextName)) {
       nextName = nextName.replace(/gravel\/unpaved cycling/i, 'Road Cycling')
@@ -148,8 +155,8 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
       setActionMsg(
         res.note ||
           (res.synced_to_intervals
-            ? `Updated to ${activity_type} locally & on Intervals.icu ✓`
-            : `Updated to ${activity_type} locally ✓`),
+            ? `Updated to ${activity_type} locally and on Intervals.icu.`
+            : `Updated to ${activity_type} locally.`),
       )
       onRefreshDashboard()
     } catch (e: any) {
@@ -158,11 +165,11 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
   }
 
   const handleUploadStrava = async (act: Activity, force = false) => {
-    setActionMsg('Routing .FIT to Strava...')
+    setActionMsg('Routing .FIT to Strava…')
     try {
       const res = await api.uploadToStrava(act.id, force)
-      setActionMsg(res.simulated ? 'Demo mode: simulated Strava upload ✓' : `Uploaded to Strava (ID ${res.strava_activity_id}) ✓`)
-      await load(filter)
+      setActionMsg(res.simulated ? 'Demo mode: simulated Strava upload.' : `Uploaded to Strava (ID ${res.strava_activity_id}).`)
+      await load(filter, days)
       onRefreshDashboard()
     } catch (e: any) {
       setActionMsg(`Strava error: ${e.message}`)
@@ -171,21 +178,21 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
 
   const handleSkipStrava = async (act: Activity) => {
     await api.skipStrava(act.id)
-    await load(filter)
+    await load(filter, days)
     onRefreshDashboard()
   }
 
   const handleMarkUploaded = async (act: Activity) => {
     await api.markStravaUploaded(act.id)
-    setActionMsg(`Marked "${act.name}" as uploaded to Strava ✓`)
-    await load(filter)
+    setActionMsg(`Marked "${act.name}" as uploaded to Strava.`)
+    await load(filter, days)
     onRefreshDashboard()
   }
 
   const handleReclassify = async () => {
     const res = await api.reclassifyAll()
     setActionMsg(`Reclassified ${res.reclassified} activities using current geofence rules.`)
-    await load(filter)
+    await load(filter, days)
     onRefreshDashboard()
   }
 
@@ -205,67 +212,73 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
   }
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-white">Activities, Training Log &amp; Commute Stats</h2>
-          <p className="text-xs text-slate-400">
-            Browse ride history over time, track commute times/PRs, and route non-commutes to Strava
+          <h2 className="type-title-1" style={{ color: 'var(--text-primary)' }}>
+            Rides, Training Log &amp; Commute Stats
+          </h2>
+          <p className="type-caption mt-1" style={{ color: 'var(--text-secondary)' }}>
+            Browse ride history over time, track commute PRs, and export non-commutes to Strava
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-xs">
+          <div className="ds-segmented" role="tablist" aria-label="History window">
             {([30, 90, 180, 365] as const).map((d) => (
               <button
                 key={d}
+                role="tab"
+                aria-selected={days === d}
                 onClick={() => setDays(d)}
-                className={`rounded-md px-2.5 py-1 font-semibold ${
-                  days === d ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
-                }`}
+                className="ds-segmented-btn tabular"
               >
                 {d === 365 ? '1y' : `${d}d`}
               </button>
             ))}
           </div>
           {subTab === 'feed' && (
-            <button
-              onClick={handleReclassify}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
+            <button onClick={handleReclassify} className="ds-btn ds-btn-secondary">
+              <RefreshCw className="h-4 w-4" />
               Re-run Geofence
             </button>
           )}
         </div>
       </div>
 
-      {/* Sub-navigation: Ride Feed | Strava Training Log | Commute Time Stats */}
-      <div className="inline-flex w-full sm:w-auto rounded-xl border border-slate-800 bg-slate-900/90 p-1 text-xs">
+      {/* Sub-navigation */}
+      <div className="ds-segmented w-full min-[600px]:w-fit" role="tablist" aria-label="Rides subviews">
         {[
-          { id: 'feed', label: 'Ride Feed & Strava', icon: List },
+          { id: 'feed', label: 'Ride Feed', icon: List },
           { id: 'log', label: 'Training Log', icon: BarChart3 },
           { id: 'commutes', label: 'Commute Stats', icon: Bike },
         ].map(({ id, label, icon: Icon }) => (
           <button
             key={id}
+            role="tab"
+            aria-selected={subTab === id}
             onClick={() => setSubTab(id as 'feed' | 'log' | 'commutes')}
-            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition-colors cursor-pointer ${
-              subTab === id
-                ? 'bg-cyan-500 text-slate-950'
-                : 'text-slate-400 hover:text-white'
-            }`}
+            className="ds-segmented-btn flex-1 min-[600px]:flex-initial"
           >
-            <Icon className="h-3.5 w-3.5" />
+            <Icon className="h-4 w-4" />
             <span>{label}</span>
           </button>
         ))}
       </div>
 
       {actionMsg && (
-        <div className="rounded-lg border border-cyan-500/35 bg-cyan-950/30 px-3.5 py-2 text-xs text-cyan-200 flex items-center justify-between">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-[8px] px-4 py-2.5 type-caption flex items-center justify-between gap-2"
+          style={{
+            backgroundColor: 'var(--accent-soft)',
+            border: '1px solid var(--accent-border)',
+            color: 'var(--accent)',
+          }}
+        >
           <span>{actionMsg}</span>
-          <button onClick={() => setActionMsg(null)} className="text-cyan-400 hover:text-white">
-            <X className="h-3.5 w-3.5" />
+          <button onClick={() => setActionMsg(null)} aria-label="Dismiss" className="cursor-pointer p-1">
+            <X className="h-4 w-4" />
           </button>
         </div>
       )}
@@ -278,103 +291,105 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
         <CommuteStatsPanel history={history} onSelectActivityId={openActivityById} />
       )}
 
-      {/* Filter pills (Ride Feed only) */}
       {subTab === 'feed' && (
-      <div className="flex flex-wrap gap-2 text-xs">
-        {[
-          { id: 'all', label: 'All Rides' },
-          { id: 'commute', label: 'Commutes (Private)' },
-          { id: 'commute_extended', label: 'Extended Commutes' },
-          { id: 'zwift', label: 'Zwift Indoor' },
-          { id: 'training', label: 'Outdoor Training' },
-        ].map((f) => (
-          <button
-            key={f.id}
-            onClick={() => setFilter(f.id)}
-            className={`rounded-full px-3.5 py-1.5 font-semibold transition-colors ${
-              filter === f.id
-                ? 'bg-cyan-500 text-slate-950'
-                : 'bg-slate-900 text-slate-300 border border-slate-800 hover:border-slate-600'
-            }`}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: 'all', label: 'All Rides' },
+            { id: 'commute', label: 'Commutes (Private)' },
+            { id: 'commute_extended', label: 'Extended Commutes' },
+            { id: 'zwift', label: 'Zwift Indoor' },
+            { id: 'training', label: 'Outdoor Training' },
+          ].map((f) => {
+            const active = filter === f.id
+            return (
+              <button
+                key={f.id}
+                aria-pressed={active}
+                onClick={() => setFilter(f.id)}
+                className="ds-btn-sm"
+                style={{
+                  backgroundColor: active ? 'var(--accent)' : 'var(--bg-surface)',
+                  color: active ? 'var(--text-on-accent)' : 'var(--text-secondary)',
+                  border: `1px solid ${active ? 'transparent' : 'var(--border-default)'}`,
+                }}
+              >
+                {f.label}
+              </button>
+            )
+          })}
+        </div>
       )}
 
-      {/* Main layout: Mobile Ride Cards + Desktop Table + Responsive Detail Sheet/Drawer */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <div className={`${subTab !== 'feed' ? 'hidden' : selected ? 'xl:col-span-7' : 'xl:col-span-12'}`}>
-          {/* Mobile Card List (< md) */}
-          <div className="space-y-2.5 md:hidden">
+      {/* Main Feed + Responsive Detail Drawer/Dialog */}
+      <div className="ds-grid">
+        <div className={subTab !== 'feed' ? 'hidden' : selected ? 'col-m-12 col-e-24 col-l-14' : 'col-m-12 col-e-24'}>
+          {/* Compact/Medium Card List (< 840px) */}
+          <div className="flex flex-col gap-3 min-[840px]:hidden">
             {loading ? (
-              <div className="card p-6 text-center text-xs text-slate-500">Loading activities...</div>
+              <div className="ds-card p-6 text-center type-caption" style={{ color: 'var(--text-tertiary)' }}>
+                Loading activities…
+              </div>
             ) : (
               activities.slice(0, 60).map((a) => (
                 <div
                   key={a.id}
                   onClick={() => setSelected(a)}
-                  className="card p-3.5 active:border-cyan-500/50 transition-colors"
+                  className="ds-card p-4 cursor-pointer transition-colors hover:border-[var(--accent-border)]"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                        CAT_BADGE[a.category] || 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
+                    <span className={CAT_PILL[a.category] || 'ds-pill'}>
                       {a.category.replace('_', ' ')}
                     </span>
-                    <span className="text-[11px] text-slate-500 tabular">
+                    <span className="type-caption tabular" style={{ color: 'var(--text-tertiary)' }}>
                       {a.date_key} · {a.start_date_local.slice(11, 16)}
                     </span>
                   </div>
-                  <div className="mt-1.5 text-sm font-bold text-white">{a.name}</div>
-                  <div className="mt-2 grid grid-cols-4 gap-2 text-xs tabular text-slate-300">
+                  <div className="type-headline mt-2" style={{ color: 'var(--text-primary)' }}>
+                    {a.name}
+                  </div>
+                  <div className="mt-3 grid grid-cols-4 gap-2 type-caption tabular">
                     <div>
-                      <div className="text-[10px] text-slate-500">Dist</div>
-                      <div>{(a.distance_m / 1000).toFixed(1)} km</div>
+                      <div style={{ color: 'var(--text-tertiary)' }}>Dist</div>
+                      <div style={{ color: 'var(--text-primary)' }}>{(a.distance_m / 1000).toFixed(1)} km</div>
                     </div>
                     <div>
-                      <div className="text-[10px] text-slate-500">Time</div>
-                      <div>{Math.round(a.moving_time_s / 60)}m</div>
+                      <div style={{ color: 'var(--text-tertiary)' }}>Time</div>
+                      <div style={{ color: 'var(--text-primary)' }}>{Math.round(a.moving_time_s / 60)}m</div>
                     </div>
                     <div>
-                      <div className="text-[10px] text-slate-500">NP · IF</div>
-                      <div>{a.normalized_watts ? `${Math.round(a.normalized_watts)}W` : '—'}</div>
+                      <div style={{ color: 'var(--text-tertiary)' }}>NP</div>
+                      <div style={{ color: 'var(--text-primary)' }}>{a.normalized_watts ? `${Math.round(a.normalized_watts)} W` : '—'}</div>
                     </div>
                     <div className="text-right">
-                      <div className="text-[10px] text-slate-500">Load</div>
-                      <div className="font-bold text-amber-300">{Math.round(a.tss)} TSS</div>
+                      <div style={{ color: 'var(--text-tertiary)' }}>Load</div>
+                      <div className="font-semibold" style={{ color: 'var(--warn)' }}>{Math.round(a.tss)} TSS</div>
                     </div>
                   </div>
                   <div
-                    className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5"
+                    className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-3"
+                    style={{ borderTop: '1px solid var(--border-subtle)' }}
                     onClick={(e) => e.stopPropagation()}
                   >
                     <StravaBadge status={a.strava_status} />
                     {(a.strava_status === 'pending_review' || a.strava_status === 'queued') && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <a
-                          href={`/api/activities/${encodeURIComponent(a.id)}/fit`}
-                          className="inline-flex items-center gap-1 rounded-md bg-cyan-500/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-300"
-                        >
-                          <Download className="h-3 w-3" /> .FIT
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a href={`/api/activities/${encodeURIComponent(a.id)}/fit`} className="ds-btn-sm ds-btn-accent-soft">
+                          <Download className="h-3.5 w-3.5" /> .FIT
                         </a>
                         <a
                           href="https://www.strava.com/upload/select"
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-md bg-orange-500/20 px-2.5 py-1 text-[11px] font-semibold text-orange-300"
+                          className="ds-btn-sm ds-btn-orange"
                         >
-                          <ExternalLink className="h-3 w-3" /> Strava
+                          <ExternalLink className="h-3.5 w-3.5" /> Strava
                         </a>
                         <button
                           onClick={() => handleMarkUploaded(a)}
-                          title="Mark as uploaded to Strava"
-                          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-300"
+                          aria-label="Mark uploaded to Strava"
+                          className="ds-btn-sm ds-btn-secondary"
                         >
-                          <Check className="h-3 w-3" />
+                          <Check className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     )}
@@ -384,12 +399,12 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
             )}
           </div>
 
-          {/* Desktop Table (>= md) */}
-          <div className="card hidden md:block overflow-hidden">
+          {/* Expanded/Large Desktop Table (>= 840px) */}
+          <div className="ds-card hidden min-[840px]:block overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-800 bg-slate-900/80 text-[11px] uppercase tracking-wider text-slate-400">
-                  <tr>
+              <table className="w-full text-left type-caption">
+                <thead style={{ backgroundColor: 'var(--bg-raised)', borderBottom: '1px solid var(--border-subtle)' }}>
+                  <tr className="type-micro" style={{ color: 'var(--text-tertiary)' }}>
                     <th className="px-4 py-3">Date / Ride</th>
                     <th className="px-3 py-3">Category</th>
                     <th className="px-3 py-3 text-right">Dist / Time</th>
@@ -398,11 +413,11 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
                     <th className="px-4 py-3">Strava Routing</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/70">
+                <tbody>
                   {loading ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
-                        Loading activities...
+                      <td colSpan={6} className="px-4 py-8 text-center" style={{ color: 'var(--text-tertiary)' }}>
+                        Loading activities…
                       </td>
                     </tr>
                   ) : (
@@ -410,73 +425,68 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
                       <tr
                         key={a.id}
                         onClick={() => setSelected(a)}
-                        className={`cursor-pointer transition-colors hover:bg-slate-800/40 ${
-                          selected?.id === a.id ? 'bg-cyan-500/10' : ''
-                        }`}
+                        className="cursor-pointer transition-colors"
+                        style={{
+                          borderTop: '1px solid var(--border-subtle)',
+                          backgroundColor: selected?.id === a.id ? 'var(--accent-soft)' : 'transparent',
+                        }}
                       >
                         <td className="px-4 py-3">
-                          <div className="font-semibold text-white">{a.name}</div>
-                          <div className="text-[11px] text-slate-500 tabular">
+                          <div className="type-subhead font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            {a.name}
+                          </div>
+                          <div className="text-[11px] tabular" style={{ color: 'var(--text-tertiary)' }}>
                             {a.date_key} · {a.start_date_local.slice(11, 16)} · {a.gear_name || a.source}
                           </div>
                         </td>
                         <td className="px-3 py-3">
-                          <span
-                            className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                              CAT_BADGE[a.category] || 'bg-slate-800 text-slate-300'
-                            }`}
-                          >
+                          <span className={CAT_PILL[a.category] || 'ds-pill'}>
                             {a.category.replace('_', ' ')}
                           </span>
                         </td>
-                        <td className="px-3 py-3 text-right tabular text-slate-300">
+                        <td className="px-3 py-3 text-right tabular" style={{ color: 'var(--text-primary)' }}>
                           <div>{(a.distance_m / 1000).toFixed(1)} km</div>
-                          <div className="text-[11px] text-slate-500">{Math.round(a.moving_time_s / 60)} min</div>
+                          <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
+                            {Math.round(a.moving_time_s / 60)} min
+                          </div>
                         </td>
-                        <td className="px-3 py-3 text-right tabular text-slate-300">
+                        <td className="px-3 py-3 text-right tabular" style={{ color: 'var(--text-primary)' }}>
                           <div>{a.normalized_watts ? `${Math.round(a.normalized_watts)} W` : '—'}</div>
-                          <div className="text-[11px] text-slate-500">
+                          <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
                             {a.intensity_factor ? `IF ${a.intensity_factor.toFixed(2)}` : '—'}
                           </div>
                         </td>
                         <td className="px-3 py-3 text-right tabular">
-                          <span className="inline-flex items-center gap-0.5 font-bold text-amber-300">
-                            <Flame className="h-3 w-3" />
+                          <span className="inline-flex items-center gap-1 font-bold" style={{ color: 'var(--warn)' }}>
+                            <Flame className="h-3.5 w-3.5" />
                             {Math.round(a.tss)}
                           </span>
                         </td>
                         <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
                             <StravaBadge status={a.strava_status} />
                             {(a.strava_status === 'pending_review' || a.strava_status === 'queued') && (
                               <>
-                                <a
-                                  href={`/api/activities/${encodeURIComponent(a.id)}/fit`}
-                                  className="inline-flex items-center gap-1 rounded-md bg-cyan-500/20 px-2 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/30"
-                                  title="Download original .FIT file"
-                                >
-                                  <Download className="h-3 w-3" /> .FIT
+                                <a href={`/api/activities/${encodeURIComponent(a.id)}/fit`} className="ds-btn-sm ds-btn-accent-soft">
+                                  <Download className="h-3.5 w-3.5" /> .FIT
                                 </a>
                                 <a
                                   href="https://www.strava.com/upload/select"
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="inline-flex items-center gap-1 rounded-md bg-orange-500/20 px-2 py-1 text-[11px] font-semibold text-orange-300 hover:bg-orange-500/30"
-                                  title="Open Strava manual .FIT upload"
+                                  className="ds-btn-sm ds-btn-orange"
                                 >
-                                  <ExternalLink className="h-3 w-3" /> Strava
+                                  <ExternalLink className="h-3.5 w-3.5" /> Strava
                                 </a>
                                 <button
                                   onClick={() => handleMarkUploaded(a)}
-                                  className="rounded-md bg-emerald-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/30"
-                                  title="Mark as uploaded to Strava"
+                                  title="Mark uploaded"
+                                  aria-label="Mark uploaded"
+                                  className="ds-btn-sm ds-btn-secondary"
                                 >
-                                  <Check className="h-3 w-3" />
+                                  <Check className="h-3.5 w-3.5" />
                                 </button>
-                                <button
-                                  onClick={() => handleSkipStrava(a)}
-                                  className="rounded-md bg-slate-800 px-2 py-1 text-[11px] text-slate-400 hover:text-white"
-                                >
+                                <button onClick={() => handleSkipStrava(a)} className="ds-btn-sm ds-btn-ghost">
                                   Skip
                                 </button>
                               </>
@@ -492,181 +502,204 @@ export const ActivitiesView: React.FC<{ onRefreshDashboard: () => void }> = ({ o
           </div>
         </div>
 
-        {/* Detail Drawer (Mobile full-screen modal sheet on < xl, sticky side panel on >= xl) */}
+        {/* Detail Drawer (Modal Sheet on < 1200px or non-feed tabs, sticky side panel on Large feed) */}
         {selected && (
           <div
+            role="dialog"
+            aria-modal={subTab !== 'feed' ? true : undefined}
+            aria-label={selected.name}
             onClick={(e) => {
               if (e.target === e.currentTarget) setSelected(null)
             }}
-            className={`fixed inset-0 z-40 flex items-end bg-slate-950/80 backdrop-blur-sm ${
+            className={
               subTab === 'feed'
-                ? 'xl:static xl:z-auto xl:block xl:col-span-5 xl:bg-transparent xl:backdrop-blur-none'
-                : 'items-center justify-center p-4'
-            }`}
+                ? 'fixed inset-0 z-40 flex items-end min-[1200px]:static min-[1200px]:z-auto min-[1200px]:block col-l-10'
+                : 'fixed inset-0 z-40 flex items-end min-[600px]:items-center justify-center p-0 min-[600px]:p-4'
+            }
+            style={{
+              backgroundColor: subTab === 'feed' ? undefined : 'var(--bg-overlay)',
+            }}
           >
-            <div className={`card w-full max-h-[88dvh] overflow-y-auto p-5 space-y-4 ${
-              subTab === 'feed'
-                ? 'rounded-b-none xl:rounded-2xl xl:max-h-none xl:sticky xl:top-4'
-                : 'max-w-xl rounded-2xl'
-            }`}>
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="text-[11px] text-slate-400 tabular">
-                  {selected.date_key} · {selected.start_date_local.slice(11, 16)} · {selected.source}
-                </div>
-                <h3 className="text-base font-bold text-white">{selected.name}</h3>
-                <p className="mt-1 text-xs text-slate-400">{selected.classification_reason}</p>
-              </div>
-              <button
+            {/* Mobile backdrop for feed mode */}
+            {subTab === 'feed' && (
+              <div
                 onClick={() => setSelected(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Category Override + Ride Type + Strava Actions */}
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 space-y-2.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-400">Ride Type</span>
-                <select
-                  value={selected.activity_type}
-                  onChange={(e) => handleTypeChange(selected, e.target.value)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-white"
-                >
-                  <option value="Ride">Road Cycling (Ride)</option>
-                  <option value="GravelRide">Gravel Ride</option>
-                  <option value="VirtualRide">Virtual / Zwift Ride</option>
-                  <option value="MountainBikeRide">Mountain Bike</option>
-                  <option value="EBikeRide">E-Bike Ride</option>
-                  <option value="WeightTraining">Strength Training</option>
-                </select>
-              </div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-400">Classification</span>
-                <select
-                  value={selected.category}
-                  onChange={(e) => handleOverride(selected, e.target.value as Activity['category'])}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-white"
-                >
-                  <option value="commute">Commute (Keep off Strava)</option>
-                  <option value="commute_extended">Extended Commute (Review)</option>
-                  <option value="training">Outdoor Training (Strava)</option>
-                  <option value="zwift">Zwift Indoor</option>
-                  <option value="recovery">Recovery Ride</option>
-                  <option value="strength">Strength Training</option>
-                </select>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-slate-400">Strava Status</span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <StravaBadge status={selected.strava_status} />
-                  {!selected.is_demo && (
-                    <a
-                      href={`/api/activities/${encodeURIComponent(selected.id)}/fit`}
-                      className="inline-flex items-center gap-1 rounded-md bg-cyan-500/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/30"
-                    >
-                      <Download className="h-3 w-3" /> Download .FIT
-                    </a>
-                  )}
-                  <a
-                    href="https://www.strava.com/upload/select"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-md bg-orange-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-orange-400"
-                  >
-                    <ExternalLink className="h-3 w-3" /> Strava Upload
-                  </a>
-                  {selected.strava_status !== 'uploaded' && selected.strava_status !== 'already_on_strava' && (
-                    <>
-                      <button
-                        onClick={() => handleMarkUploaded(selected)}
-                        className="rounded-md bg-emerald-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/30"
-                      >
-                        Mark Uploaded
-                      </button>
-                      <button
-                        onClick={() => handleUploadStrava(selected, true)}
-                        className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:text-white"
-                        title="Requires Strava API OAuth connection"
-                      >
-                        <Send className="inline h-3 w-3 mr-1" />API Push
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Telemetry Metrics Grid */}
-            <div className="grid grid-cols-3 gap-2 text-center text-xs tabular">
-              {[
-                { k: 'Normalized', v: selected.normalized_watts ? `${Math.round(selected.normalized_watts)} W` : '—' },
-                { k: 'Avg Power', v: selected.avg_watts ? `${Math.round(selected.avg_watts)} W` : '—' },
-                { k: 'Avg HR', v: selected.avg_hr ? `${Math.round(selected.avg_hr)} bpm` : '—' },
-                { k: 'Intensity (IF)', v: selected.intensity_factor ? selected.intensity_factor.toFixed(2) : '—' },
-                { k: 'Efficiency (EF)', v: selected.efficiency_factor ? selected.efficiency_factor.toFixed(2) : '—' },
-                { k: 'Decoupling', v: selected.decoupling !== null ? `${selected.decoupling.toFixed(1)}%` : '—' },
-              ].map((m) => (
-                <div key={m.k} className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
-                  <div className="text-[10px] text-slate-500">{m.k}</div>
-                  <div className="mt-0.5 text-sm font-bold text-white">{m.v}</div>
-                </div>
-              ))}
-            </div>
-
-            {/* Power Zone Distribution Bar */}
-            {selected.power_zones && (
-              <div>
-                <div className="mb-1.5 text-[11px] font-semibold text-slate-400">Power Zone Distribution</div>
-                <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-800">
-                  {(['z1', 'z2', 'z3', 'z4', 'z5', 'z6'] as const).map((zk, idx) => {
-                    const colors = ['#64748b', '#3b82f6', '#10b981', '#f97316', '#ef4444', '#a855f7']
-                    const total = Object.values(selected.power_zones || {}).reduce((a, b) => a + b, 0) || 1
-                    const val = selected.power_zones?.[zk] || 0
-                    const pct = (val / total) * 100
-                    if (pct <= 0.5) return null
-                    return (
-                      <div
-                        key={zk}
-                        style={{ width: `${pct}%`, backgroundColor: colors[idx] }}
-                        title={`${zk.toUpperCase()}: ${Math.round(val / 60)}m (${Math.round(pct)}%)`}
-                      />
-                    )
-                  })}
-                </div>
-              </div>
+                className="fixed inset-0 -z-10 min-[1200px]:hidden"
+                style={{ backgroundColor: 'var(--bg-overlay)' }}
+              />
             )}
 
-            {/* AI Post-Ride Debrief */}
-            <div className="rounded-xl border border-cyan-500/25 bg-slate-950/60 p-4">
-              <div className="mb-2.5 flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  AI Post-Ride Coach Debrief
+            <div
+              className={`ds-elevated w-full max-h-[88dvh] overflow-y-auto p-5 flex flex-col gap-4 ${
+                subTab === 'feed'
+                  ? 'rounded-b-none min-[1200px]:rounded-[16px] min-[1200px]:max-h-none min-[1200px]:sticky min-[1200px]:top-20'
+                  : 'max-w-xl rounded-b-none min-[600px]:rounded-[16px]'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="type-caption tabular" style={{ color: 'var(--text-tertiary)' }}>
+                    {selected.date_key} · {selected.start_date_local.slice(11, 16)} · {selected.source}
+                  </div>
+                  <h3 className="type-title-2 mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                    {selected.name}
+                  </h3>
+                  <p className="type-caption mt-1" style={{ color: 'var(--text-secondary)' }}>
+                    {selected.classification_reason}
+                  </p>
                 </div>
                 <button
-                  onClick={() => handleDebrief(selected, Boolean(selected.ai_debrief))}
-                  disabled={debriefLoading}
-                  className="rounded-md bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                  onClick={() => setSelected(null)}
+                  aria-label="Close activity details"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] cursor-pointer"
+                  style={{ backgroundColor: 'var(--bg-raised)', color: 'var(--text-secondary)' }}
                 >
-                  {debriefLoading ? 'Analyzing...' : selected.ai_debrief ? 'Re-analyze' : 'Analyze Ride'}
+                  <X className="h-4 w-4" />
                 </button>
               </div>
-              {selected.ai_debrief ? (
-                <div>
-                  <div className="mb-2 text-[10px] text-slate-500">Model: {selected.ai_debrief.model}</div>
-                  <MarkdownBlock
-                    content={selected.ai_debrief.content}
-                    reasoning={selected.ai_debrief.reasoning_content}
-                  />
+
+              {/* Ride Type, Classification, Strava Controls */}
+              <div className="ds-subcard p-3 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2 type-caption">
+                  <span style={{ color: 'var(--text-secondary)' }}>Ride Type</span>
+                  <select
+                    value={selected.activity_type}
+                    onChange={(e) => handleTypeChange(selected, e.target.value)}
+                    className="ds-input !w-auto !min-h-[36px]"
+                  >
+                    <option value="Ride">Road Cycling (Ride)</option>
+                    <option value="GravelRide">Gravel Ride</option>
+                    <option value="VirtualRide">Virtual / Zwift Ride</option>
+                    <option value="MountainBikeRide">Mountain Bike</option>
+                    <option value="EBikeRide">E-Bike Ride</option>
+                    <option value="WeightTraining">Strength Training</option>
+                  </select>
                 </div>
-              ) : (
-                <p className="text-xs text-slate-400">
-                  Run AI analysis to inspect pacing, cardiac drift (Pw:Hr), and how this ride affects your upcoming Zwift block.
-                </p>
+
+                <div className="flex items-center justify-between gap-2 type-caption">
+                  <span style={{ color: 'var(--text-secondary)' }}>Classification</span>
+                  <select
+                    value={selected.category}
+                    onChange={(e) => handleOverride(selected, e.target.value as Activity['category'])}
+                    className="ds-input !w-auto !min-h-[36px]"
+                  >
+                    <option value="commute">Commute (Keep off Strava)</option>
+                    <option value="commute_extended">Extended Commute (Review)</option>
+                    <option value="training">Outdoor Training (Strava)</option>
+                    <option value="zwift">Zwift Indoor</option>
+                    <option value="recovery">Recovery Ride</option>
+                    <option value="strength">Strength Training</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 type-caption">
+                  <span style={{ color: 'var(--text-secondary)' }}>Strava</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StravaBadge status={selected.strava_status} />
+                    {!selected.is_demo && (
+                      <a href={`/api/activities/${encodeURIComponent(selected.id)}/fit`} className="ds-btn-sm ds-btn-accent-soft">
+                        <Download className="h-3.5 w-3.5" /> Download .FIT
+                      </a>
+                    )}
+                    <a
+                      href="https://www.strava.com/upload/select"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ds-btn-sm ds-btn-orange"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" /> Strava Upload
+                    </a>
+                    {selected.strava_status !== 'uploaded' && selected.strava_status !== 'already_on_strava' && (
+                      <>
+                        <button onClick={() => handleMarkUploaded(selected)} className="ds-btn-sm ds-btn-secondary">
+                          <Check className="h-3.5 w-3.5" /> Mark Uploaded
+                        </button>
+                        <button
+                          onClick={() => handleUploadStrava(selected, true)}
+                          className="ds-btn-sm ds-btn-ghost"
+                          title="Requires Strava API OAuth"
+                        >
+                          <Send className="h-3.5 w-3.5" /> API Push
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Telemetry Metrics Grid */}
+              <div className="grid grid-cols-3 gap-2 text-center tabular">
+                {[
+                  { k: 'Normalized', v: selected.normalized_watts ? `${Math.round(selected.normalized_watts)} W` : '—' },
+                  { k: 'Avg Power', v: selected.avg_watts ? `${Math.round(selected.avg_watts)} W` : '—' },
+                  { k: 'Avg HR', v: selected.avg_hr ? `${Math.round(selected.avg_hr)} bpm` : '—' },
+                  { k: 'Intensity (IF)', v: selected.intensity_factor ? selected.intensity_factor.toFixed(2) : '—' },
+                  { k: 'Efficiency (EF)', v: selected.efficiency_factor ? selected.efficiency_factor.toFixed(2) : '—' },
+                  { k: 'Decoupling', v: selected.decoupling !== null ? `${selected.decoupling.toFixed(1)}%` : '—' },
+                ].map((m) => (
+                  <div key={m.k} className="ds-subcard p-2.5">
+                    <div className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>{m.k}</div>
+                    <div className="type-headline mt-0.5" style={{ color: 'var(--text-primary)' }}>{m.v}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Power Zones */}
+              {selected.power_zones && (
+                <div>
+                  <div className="type-micro mb-2" style={{ color: 'var(--text-tertiary)' }}>
+                    Power Zone Distribution
+                  </div>
+                  <div className="flex h-3 w-full overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bg-raised)' }}>
+                    {(['z1', 'z2', 'z3', 'z4', 'z5', 'z6'] as const).map((zk, idx) => {
+                      const colors = ['#64748b', '#3b82f6', '#10b981', '#f97316', '#ef4444', '#a855f7']
+                      const total = Object.values(selected.power_zones || {}).reduce((a, b) => a + b, 0) || 1
+                      const val = selected.power_zones?.[zk] || 0
+                      const pct = (val / total) * 100
+                      if (pct <= 0.5) return null
+                      return (
+                        <div
+                          key={zk}
+                          style={{ width: `${pct}%`, backgroundColor: colors[idx] }}
+                          title={`${zk.toUpperCase()}: ${Math.round(val / 60)}m (${Math.round(pct)}%)`}
+                        />
+                      )
+                    })}
+                  </div>
+                </div>
               )}
-            </div>
+
+              {/* AI Post-Ride Debrief */}
+              <div
+                className="rounded-[12px] p-4"
+                style={{ backgroundColor: 'var(--bg-raised)', border: '1px solid var(--accent-border)' }}
+              >
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 type-subhead font-semibold" style={{ color: 'var(--accent)' }}>
+                    <Sparkles className="h-4 w-4" />
+                    AI Post-Ride Debrief
+                  </div>
+                  <button
+                    onClick={() => handleDebrief(selected, Boolean(selected.ai_debrief))}
+                    disabled={debriefLoading}
+                    className="ds-btn-sm ds-btn-primary"
+                  >
+                    {debriefLoading ? 'Analyzing…' : selected.ai_debrief ? 'Re-analyze' : 'Analyze Ride'}
+                  </button>
+                </div>
+                {selected.ai_debrief ? (
+                  <div>
+                    <div className="type-micro mb-2" style={{ color: 'var(--text-tertiary)' }}>
+                      Model: {selected.ai_debrief.model}
+                    </div>
+                    <MarkdownBlock content={selected.ai_debrief.content} reasoning={selected.ai_debrief.reasoning_content} />
+                  </div>
+                ) : (
+                  <p className="type-caption" style={{ color: 'var(--text-secondary)' }}>
+                    Run AI analysis to inspect pacing, aerobic decoupling (Pw:Hr), and how this ride affects your upcoming block.
+                  </p>
+                )}
+              </div>
             </div>
           </div>
         )}

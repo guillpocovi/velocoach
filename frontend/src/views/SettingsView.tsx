@@ -4,23 +4,29 @@ import {
   CheckCircle2,
   Cpu,
   Database as DbIcon,
+  Download,
   ExternalLink,
   MapPin,
   RefreshCw,
   Save,
   Send,
   Shield,
+  Smartphone,
 } from 'lucide-react'
 import { api } from '../api'
 import type { NotificationLogItem, SettingsView as SettingsType } from '../types'
 
-export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataChanged }) => {
+export const SettingsView: React.FC<{
+  onDataChanged: () => void
+  canInstall: boolean
+  installed: boolean
+  onInstall: () => Promise<boolean>
+}> = ({ onDataChanged, canInstall, installed, onInstall }) => {
   const [settings, setSettings] = useState<SettingsType | null>(null)
   const [llmHealth, setLlmHealth] = useState<{ ok: boolean; base_url: string; error?: string; models: any[] } | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  // Local secret inputs (never pre-filled from server)
   const [icuKey, setIcuKey] = useState('')
   const [stravaSecret, setStravaSecret] = useState('')
   const [garminEmail, setGarminEmail] = useState('')
@@ -42,7 +48,13 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
     load()
   }, [])
 
-  if (!settings) return <div className="text-sm text-slate-400">Loading settings...</div>
+  if (!settings) {
+    return (
+      <div className="type-subhead" style={{ color: 'var(--text-secondary)' }}>
+        Loading settings…
+      </div>
+    )
+  }
 
   const saveAll = async () => {
     setBusy(true)
@@ -88,7 +100,7 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
       setIcuKey('')
       setStravaSecret('')
       setHaToken('')
-      setMsg('Settings saved locally to SQLite ✓')
+      setMsg('Settings saved locally to SQLite.')
       onDataChanged()
     } catch (e: any) {
       setMsg(`Error: ${e.message}`)
@@ -99,11 +111,11 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
 
   const handleIntervalsSync = async (days = 90) => {
     setBusy(true)
-    setMsg(`Syncing ${days} days from Intervals.icu...`)
+    setMsg(`Syncing ${days} days from Intervals.icu…`)
     try {
       if (icuKey) await saveAll()
       const res = await api.syncIntervals(days)
-      setMsg(`Intervals.icu synced ${res.activities_synced} rides & ${res.wellness_days_synced} wellness days ✓`)
+      setMsg(`Intervals.icu synced ${res.activities_synced} rides and ${res.wellness_days_synced} wellness days.`)
       await load()
       onDataChanged()
     } catch (e: any) {
@@ -115,7 +127,7 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
 
   const handleGarminLogin = async () => {
     setBusy(true)
-    setMsg('Connecting directly to Garmin Connect (tokens saved strictly in VeloCoach ./data/)...')
+    setMsg('Connecting directly to Garmin Connect (tokens stored strictly in ./data/)…')
     try {
       const res = await api.loginGarmin(garminEmail, garminPassword)
       setGarminPassword('')
@@ -125,7 +137,7 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
         setMsg(res.message || 'Garmin sent a 6-digit verification code to your email. Enter it below.')
       } else {
         setGarminMfaSession(null)
-        setMsg(`Connected Garmin Connect (${res.name}) locally ✓ — click Sync Health to pull wellness data.`)
+        setMsg(`Connected Garmin Connect (${res.name}) locally. Click Sync Health to pull wellness data.`)
         await load()
       }
     } catch (e: any) {
@@ -138,12 +150,12 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
   const handleGarminMfa = async () => {
     if (!garminMfaSession || !garminMfaCode.trim()) return
     setBusy(true)
-    setMsg('Verifying Garmin MFA code...')
+    setMsg('Verifying Garmin MFA code…')
     try {
       const res = await api.submitGarminMfa(garminMfaSession, garminMfaCode.trim())
       setGarminMfaSession(null)
       setGarminMfaCode('')
-      setMsg(`Connected Garmin Connect (${res.name}) locally ✓ — click Sync Health (21d) to pull your data!`)
+      setMsg(`Connected Garmin Connect (${res.name}) locally. Click Sync Health (21d) to pull wellness data.`)
       await load()
     } catch (e: any) {
       setMsg(`Garmin code error: ${e.message}`)
@@ -154,10 +166,10 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
 
   const handleGarminSync = async () => {
     setBusy(true)
-    setMsg('Syncing 21 days of Garmin health (HRV, Sleep, Body Battery, Stress)...')
+    setMsg('Syncing 21 days of Garmin health (HRV, Sleep, Body Battery, Stress)…')
     try {
       const res = await api.syncGarmin(21)
-      setMsg(`Synced ${res.wellness_days_synced} days of Garmin wellness into local DB ✓`)
+      setMsg(`Synced ${res.wellness_days_synced} days of Garmin wellness into local DB.`)
       await load()
       onDataChanged()
     } catch (e: any) {
@@ -179,11 +191,11 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
 
   const handleTestPush = async () => {
     setBusy(true)
-    setMsg('Sending test push notification via Home Assistant...')
+    setMsg('Sending test push notification via Home Assistant…')
     try {
       await saveAll()
       await api.sendTestNotification()
-      setMsg('Test notification sent to your phone ✓')
+      setMsg('Test notification sent to your phone.')
       await load()
     } catch (e: any) {
       setMsg(`Notification error: ${e.message}`)
@@ -194,11 +206,11 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
 
   const handleTriggerJob = async (kind: 'morning' | 'evening' | 'poll') => {
     setBusy(true)
-    setMsg(`Running ${kind} job (sync + AI briefing + HA push)...`)
+    setMsg(`Running ${kind} job…`)
     try {
       await saveAll()
       await api.triggerNotificationJob(kind, true)
-      setMsg(`${kind[0].toUpperCase() + kind.slice(1)} job completed ✓`)
+      setMsg(`${kind[0].toUpperCase() + kind.slice(1)} job completed.`)
       await load()
       onDataChanged()
     } catch (e: any) {
@@ -209,131 +221,161 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
   }
 
   return (
-    <div className="space-y-5 max-w-5xl">
+    <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-white">Connections, Geofences &amp; Local LLM</h2>
-          <p className="text-xs text-slate-400">
-            100% self-contained in VeloCoach&apos;s local SQLite database — zero Home Assistant dependency
+          <h2 className="type-title-1" style={{ color: 'var(--text-primary)' }}>
+            Settings, Connections &amp; PWA
+          </h2>
+          <p className="type-caption mt-1" style={{ color: 'var(--text-secondary)' }}>
+            100% self-contained in VeloCoach&apos;s local SQLite database — zero Garmin data stored in Home Assistant
           </p>
         </div>
-        <button
-          onClick={saveAll}
-          disabled={busy}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
-        >
-          <Save className="h-3.5 w-3.5" />
+        <button onClick={saveAll} disabled={busy} className="ds-btn ds-btn-primary">
+          <Save className="h-4 w-4" />
           Save Settings
         </button>
       </div>
 
       {msg && (
-        <div className="rounded-lg border border-cyan-500/35 bg-cyan-950/30 px-4 py-2.5 text-xs text-cyan-200">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-[8px] px-4 py-2.5 type-caption"
+          style={{
+            backgroundColor: 'var(--accent-soft)',
+            border: '1px solid var(--accent-border)',
+            color: 'var(--accent)',
+          }}
+        >
           {msg}
         </div>
       )}
 
-      {/* 1. Intervals.icu & Optional Direct Garmin Connect */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="card p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-white">Intervals.icu (Primary Hub)</h3>
+      {/* Installable PWA Banner */}
+      <section className="ds-card p-4 min-[600px]:p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px]"
+            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+          >
+            <Smartphone className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="type-headline" style={{ color: 'var(--text-primary)' }}>
+                Install VeloCoach App (Desktop &amp; Mobile PWA)
+              </h3>
+              <span className={installed ? 'ds-pill ds-pill-good' : 'ds-pill ds-pill-accent'}>
+                {installed ? 'Installed (Standalone)' : 'PWA Ready'}
+              </span>
+            </div>
+            <p className="type-caption mt-1" style={{ color: 'var(--text-secondary)' }}>
+              {installed
+                ? 'Running in standalone app mode with Service Worker caching.'
+                : 'On Android/Chrome/Edge tap Install App (or browser menu → Add to Home Screen). On iOS Safari tap Share → Add to Home Screen.'}
+            </p>
+          </div>
+        </div>
+        {canInstall && (
+          <button onClick={() => onInstall()} className="ds-btn ds-btn-primary">
+            <Download className="h-4 w-4" />
+            Install App
+          </button>
+        )}
+      </section>
+
+      {/* Row 1: Intervals.icu + Direct Garmin Connect */}
+      <div className="ds-grid">
+        <section className="ds-card p-4 min-[600px]:p-6 col-m-12 col-e-12 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="type-title-2" style={{ color: 'var(--text-primary)' }}>Intervals.icu (Primary Hub)</h3>
             {settings.intervals.has_api_key && (
-              <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
+              <span className="ds-pill ds-pill-good">
                 <CheckCircle2 className="h-3.5 w-3.5" /> Key saved
               </span>
             )}
           </div>
-          <p className="text-xs text-slate-400">
-            Pulls Garmin outdoor rides, Zwift indoor sessions, original <code className="text-cyan-300">.fit</code> files, PMC, and wellness — and lets you push AI workouts straight to Garmin &amp; Zwift.
+          <p className="type-caption" style={{ color: 'var(--text-secondary)' }}>
+            Pulls Garmin outdoor rides, Zwift indoor sessions, original <code className="mono">.fit</code> files, PMC, and wellness — and pushes structured workouts back to Garmin &amp; Zwift.
           </p>
-          <div className="grid grid-cols-1 gap-2.5">
-            <label className="text-xs text-slate-400">
-              Athlete ID (e.g. <code className="text-slate-300">i12345</code> or <code className="text-slate-300">0</code>)
-              <input
-                value={settings.intervals.athlete_id}
-                onChange={(e) =>
-                  setSettings({ ...settings, intervals: { ...settings.intervals, athlete_id: e.target.value } })
-                }
-                placeholder="i123456"
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
-              />
-            </label>
-            <label className="text-xs text-slate-400">
-              API Key {settings.intervals.has_api_key ? '(leave blank to keep existing)' : ''}
-              <input
-                type="password"
-                value={icuKey}
-                onChange={(e) => setIcuKey(e.target.value)}
-                placeholder={settings.intervals.has_api_key ? '••••••••••••' : 'Paste Intervals.icu API key'}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
-              />
-            </label>
-          </div>
+          <label className="type-caption flex flex-col gap-1" style={{ color: 'var(--text-secondary)' }}>
+            Athlete ID (e.g. i187289)
+            <input
+              value={settings.intervals.athlete_id}
+              onChange={(e) => setSettings({ ...settings, intervals: { ...settings.intervals, athlete_id: e.target.value } })}
+              placeholder="i123456"
+              className="ds-input"
+            />
+          </label>
+          <label className="type-caption flex flex-col gap-1" style={{ color: 'var(--text-secondary)' }}>
+            API Key {settings.intervals.has_api_key ? '(leave blank to keep existing)' : ''}
+            <input
+              type="password"
+              value={icuKey}
+              onChange={(e) => setIcuKey(e.target.value)}
+              placeholder={settings.intervals.has_api_key ? '••••••••••••' : 'Paste Intervals.icu API key'}
+              className="ds-input"
+            />
+          </label>
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <span className="text-[11px] text-slate-500">
+            <span className="type-caption tabular" style={{ color: 'var(--text-tertiary)' }}>
               Last sync: {settings.intervals.last_sync ? settings.intervals.last_sync.slice(0, 16) : 'Never'}
             </span>
             <div className="flex items-center gap-2">
-              <button
-                onClick={() => handleIntervalsSync(90)}
-                disabled={busy}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-cyan-300 hover:bg-slate-700 border border-slate-700"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Sync 90d
+              <button onClick={() => handleIntervalsSync(90)} disabled={busy} className="ds-btn-sm ds-btn-accent-soft">
+                <RefreshCw className="h-3.5 w-3.5" /> Sync 90d
               </button>
-              <button
-                onClick={() => handleIntervalsSync(365)}
-                disabled={busy}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 border border-slate-700"
-              >
+              <button onClick={() => handleIntervalsSync(365)} disabled={busy} className="ds-btn-sm ds-btn-secondary">
                 Sync 1 Year
               </button>
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* Optional Direct Garmin Connect (Stored strictly in VeloCoach DB) */}
-        <div className="card p-5 space-y-3">
-          <div className="flex items-center justify-between">
+        <section className="ds-card p-4 min-[600px]:p-6 col-m-12 col-e-12 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <DbIcon className="h-4 w-4 text-cyan-400" />
-              <h3 className="text-sm font-bold text-white">Direct Garmin Connect (Optional)</h3>
+              <DbIcon className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+              <h3 className="type-title-2" style={{ color: 'var(--text-primary)' }}>Direct Garmin Connect</h3>
             </div>
             {settings.garmin.connected && (
-              <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
+              <span className="ds-pill ds-pill-good">
                 <CheckCircle2 className="h-3.5 w-3.5" /> Connected
               </span>
             )}
           </div>
-          <p className="text-xs text-slate-400">
-            Optional direct sync for Garmin-native <strong>Body Battery, Stress, Sleep Score &amp; Training Readiness</strong>. Stored exclusively in VeloCoach&apos;s own <code className="text-cyan-300">./data/</code> folder (never sent to Home Assistant).
+          <p className="type-caption" style={{ color: 'var(--text-secondary)' }}>
+            Pulls Garmin-native <strong>Body Battery, Stress, Sleep Score &amp; Training Readiness</strong> into VeloCoach&apos;s own <code className="mono">./data/</code> folder.
           </p>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <label className="text-xs text-slate-400">
+          <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3">
+            <label className="type-caption flex flex-col gap-1" style={{ color: 'var(--text-secondary)' }}>
               Garmin Email
               <input
                 value={garminEmail}
                 onChange={(e) => setGarminEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                className="ds-input"
               />
             </label>
-            <label className="text-xs text-slate-400">
-              Password (used once for OAuth token)
+            <label className="type-caption flex flex-col gap-1" style={{ color: 'var(--text-secondary)' }}>
+              Password (one-time OAuth)
               <input
                 type="password"
                 value={garminPassword}
                 onChange={(e) => setGarminPassword(e.target.value)}
                 placeholder="Not stored in DB"
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                className="ds-input"
               />
             </label>
           </div>
+
           {garminMfaSession && (
-            <div className="rounded-xl border border-cyan-500/45 bg-cyan-950/30 p-3 space-y-2">
-              <div className="text-xs font-semibold text-cyan-200">
+            <div
+              className="rounded-[8px] p-3 flex flex-col gap-2"
+              style={{ backgroundColor: 'var(--accent-soft)', border: '1px solid var(--accent-border)' }}
+            >
+              <div className="type-caption font-semibold" style={{ color: 'var(--accent)' }}>
                 Enter the 6-digit Garmin verification code from your email
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -345,21 +387,17 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
                   onChange={(e) => setGarminMfaCode(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleGarminMfa()}
                   placeholder="123456"
-                  className="w-36 rounded-lg border border-cyan-500/50 bg-slate-950 px-3 py-1.5 text-sm font-bold tracking-widest text-white tabular"
+                  className="ds-input !w-36 font-bold tracking-widest tabular"
                 />
-                <button
-                  onClick={handleGarminMfa}
-                  disabled={busy || !garminMfaCode.trim()}
-                  className="rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40"
-                >
-                  Verify Code &amp; Connect
+                <button onClick={handleGarminMfa} disabled={busy || !garminMfaCode.trim()} className="ds-btn-sm ds-btn-primary">
+                  Verify &amp; Connect
                 </button>
                 <button
                   onClick={() => {
                     setGarminMfaSession(null)
                     setGarminMfaCode('')
                   }}
-                  className="rounded-lg px-2.5 py-1.5 text-xs text-slate-400 hover:text-white"
+                  className="ds-btn-sm ds-btn-ghost"
                 >
                   Cancel
                 </button>
@@ -367,76 +405,63 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
             </div>
           )}
 
-          <div className="flex items-center justify-between pt-1">
-            <button
-              onClick={handleGarminLogin}
-              disabled={busy || !garminEmail || !garminPassword}
-              className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 border border-slate-700 disabled:opacity-40"
-            >
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <button onClick={handleGarminLogin} disabled={busy || !garminEmail || !garminPassword} className="ds-btn-sm ds-btn-secondary">
               Authenticate Local Token
             </button>
-            <button
-              onClick={handleGarminSync}
-              disabled={busy || !settings.garmin.connected}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-cyan-300 hover:bg-slate-700 border border-slate-700 disabled:opacity-40"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Sync Health (21d)
+            <button onClick={handleGarminSync} disabled={busy || !settings.garmin.connected} className="ds-btn-sm ds-btn-accent-soft">
+              <RefreshCw className="h-3.5 w-3.5" /> Sync Health (21d)
             </button>
           </div>
-        </div>
+        </section>
       </div>
 
-      {/* 2. Strava Selective Router + Home/Work Geofences */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="card p-5 space-y-3">
-          <div className="flex items-center justify-between">
+      {/* Row 2: Strava + Commute Geofences */}
+      <div className="ds-grid">
+        <section className="ds-card p-4 min-[600px]:p-6 col-m-12 col-e-12 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Shield className="h-4 w-4 text-orange-400" />
-              <h3 className="text-sm font-bold text-white">Strava Selective Upload Router</h3>
+              <Shield className="h-4 w-4" style={{ color: 'var(--orange)' }} />
+              <h3 className="type-title-2" style={{ color: 'var(--text-primary)' }}>Strava Selective Upload Router</h3>
             </div>
             {settings.strava.connected && (
-              <span className="text-xs text-emerald-400 font-semibold">
+              <span className="ds-pill ds-pill-good">
                 Connected ({settings.strava.athlete_name || 'Athlete'})
               </span>
             )}
           </div>
-          <p className="text-xs text-slate-400">
-            <strong>Free Strava account?</strong> No API key needed—disconnect Garmin → Strava, keep Zwift → Strava on, and use the 1-click <code className="text-cyan-300">.FIT</code> + <code className="text-orange-300">Strava</code> buttons in Activities for weekend rides. (Strava API OAuth below is optional if you have a paid Strava subscription.)
+          <p className="type-caption" style={{ color: 'var(--text-secondary)' }}>
+            <strong>Free Strava account?</strong> No API key needed — disconnect Garmin → Strava, keep Zwift → Strava on, and use the 1-click <code className="mono">.FIT</code> + <code className="mono">Strava</code> buttons in Rides.
           </p>
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="text-xs text-slate-400">
-              Strava Client ID
+          <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3">
+            <label className="type-caption flex flex-col gap-1" style={{ color: 'var(--text-secondary)' }}>
+              Strava Client ID (optional)
               <input
                 value={settings.strava.client_id}
-                onChange={(e) =>
-                  setSettings({ ...settings, strava: { ...settings.strava, client_id: e.target.value } })
-                }
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                onChange={(e) => setSettings({ ...settings, strava: { ...settings.strava, client_id: e.target.value } })}
+                className="ds-input"
               />
             </label>
-            <label className="text-xs text-slate-400">
+            <label className="type-caption flex flex-col gap-1" style={{ color: 'var(--text-secondary)' }}>
               Client Secret
               <input
                 type="password"
                 value={stravaSecret}
                 onChange={(e) => setStravaSecret(e.target.value)}
-                placeholder={settings.strava.has_client_secret ? '••••••••' : 'Paste secret'}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                placeholder={settings.strava.has_client_secret ? '••••••••' : 'Optional'}
+                className="ds-input"
               />
             </label>
           </div>
-          <label className="block text-xs text-slate-400">
+          <label className="type-caption flex flex-col gap-1" style={{ color: 'var(--text-secondary)' }}>
             OAuth Redirect URI
             <input
               value={settings.strava.redirect_uri}
-              onChange={(e) =>
-                setSettings({ ...settings, strava: { ...settings.strava, redirect_uri: e.target.value } })
-              }
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+              onChange={(e) => setSettings({ ...settings, strava: { ...settings.strava, redirect_uri: e.target.value } })}
+              className="ds-input"
             />
           </label>
-          <label className="flex items-center gap-2.5 rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-xs text-slate-300 cursor-pointer">
+          <label className="ds-subcard p-3 flex items-center gap-2.5 type-caption cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
             <input
               type="checkbox"
               checked={settings.strava.auto_upload_non_commutes}
@@ -446,131 +471,63 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
                   strava: { ...settings.strava, auto_upload_non_commutes: e.target.checked },
                 })
               }
-              className="accent-orange-500"
+              style={{ accentColor: 'var(--orange)' }}
             />
             <span>
-              <strong>Auto-upload non-commute rides</strong> (uncheck for safe Manual Review Mode)
+              <strong style={{ color: 'var(--text-primary)' }}>Auto-upload non-commute rides</strong> (unchecked = safe Manual Review Mode)
             </span>
           </label>
-          <button
-            onClick={handleConnectStrava}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-orange-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-orange-400"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-            Connect Strava OAuth2
-          </button>
-        </div>
+          <div>
+            <button onClick={handleConnectStrava} className="ds-btn ds-btn-orange">
+              <ExternalLink className="h-4 w-4" /> Connect Strava OAuth2
+            </button>
+          </div>
+        </section>
 
-        {/* Home & Work Geofences */}
-        <div className="card p-5 space-y-3">
+        <section className="ds-card p-4 min-[600px]:p-6 col-m-12 col-e-12 flex flex-col gap-3">
           <div className="flex items-center gap-2">
-            <MapPin className="h-4 w-4 text-amber-400" />
-            <h3 className="text-sm font-bold text-white">Commute Geofences &amp; Athlete Profile</h3>
+            <MapPin className="h-4 w-4" style={{ color: 'var(--warn)' }} />
+            <h3 className="type-title-2" style={{ color: 'var(--text-primary)' }}>Commute Geofences &amp; Profile</h3>
           </div>
-          <div className="grid grid-cols-2 gap-2.5 text-xs">
-            <label className="text-slate-400">
-              Home Latitude
-              <input
-                type="number"
-                step="0.0001"
-                value={settings.commute_rules.home_lat}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    commute_rules: { ...settings.commute_rules, home_lat: Number(e.target.value) },
-                  })
-                }
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white tabular"
-              />
-            </label>
-            <label className="text-slate-400">
-              Home Longitude
-              <input
-                type="number"
-                step="0.0001"
-                value={settings.commute_rules.home_lng}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    commute_rules: { ...settings.commute_rules, home_lng: Number(e.target.value) },
-                  })
-                }
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white tabular"
-              />
-            </label>
-            <label className="text-slate-400">
-              Work Latitude
-              <input
-                type="number"
-                step="0.0001"
-                value={settings.commute_rules.work_lat}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    commute_rules: { ...settings.commute_rules, work_lat: Number(e.target.value) },
-                  })
-                }
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white tabular"
-              />
-            </label>
-            <label className="text-slate-400">
-              Work Longitude
-              <input
-                type="number"
-                step="0.0001"
-                value={settings.commute_rules.work_lng}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    commute_rules: { ...settings.commute_rules, work_lng: Number(e.target.value) },
-                  })
-                }
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white tabular"
-              />
-            </label>
-            <label className="text-slate-400">
-              FTP (Watts)
-              <input
-                type="number"
-                value={settings.athlete.ftp}
-                onChange={(e) =>
-                  setSettings({ ...settings, athlete: { ...settings.athlete, ftp: Number(e.target.value) } })
-                }
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white tabular"
-              />
-            </label>
-            <label className="text-slate-400">
-              One-way Commute (km)
-              <input
-                type="number"
-                step="0.5"
-                value={settings.athlete.commute_one_way_km}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    athlete: { ...settings.athlete, commute_one_way_km: Number(e.target.value) },
-                  })
-                }
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white tabular"
-              />
-            </label>
+          <div className="grid grid-cols-2 gap-3 type-caption">
+            {[
+              { label: 'Home Latitude', val: settings.commute_rules.home_lat, set: (v: number) => setSettings({ ...settings, commute_rules: { ...settings.commute_rules, home_lat: v } }), step: '0.0001' },
+              { label: 'Home Longitude', val: settings.commute_rules.home_lng, set: (v: number) => setSettings({ ...settings, commute_rules: { ...settings.commute_rules, home_lng: v } }), step: '0.0001' },
+              { label: 'Work Latitude', val: settings.commute_rules.work_lat, set: (v: number) => setSettings({ ...settings, commute_rules: { ...settings.commute_rules, work_lat: v } }), step: '0.0001' },
+              { label: 'Work Longitude', val: settings.commute_rules.work_lng, set: (v: number) => setSettings({ ...settings, commute_rules: { ...settings.commute_rules, work_lng: v } }), step: '0.0001' },
+              { label: 'FTP (Watts)', val: settings.athlete.ftp, set: (v: number) => setSettings({ ...settings, athlete: { ...settings.athlete, ftp: v } }), step: '1' },
+              { label: 'One-way Commute (km)', val: settings.athlete.commute_one_way_km, set: (v: number) => setSettings({ ...settings, athlete: { ...settings.athlete, commute_one_way_km: v } }), step: '0.5' },
+            ].map((f) => (
+              <label key={f.label} className="flex flex-col gap-1" style={{ color: 'var(--text-secondary)' }}>
+                {f.label}
+                <input
+                  type="number"
+                  step={f.step}
+                  value={f.val}
+                  onChange={(e) => f.set(Number(e.target.value))}
+                  className="ds-input tabular"
+                />
+              </label>
+            ))}
           </div>
-        </div>
+        </section>
       </div>
 
-      {/* 3. Briefings Scheduler & Home Assistant Push Notifications */}
-      <div className="card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Bell className="h-4 w-4 text-cyan-400" />
+      {/* Row 3: Automated Briefings & Home Assistant Push Notifications */}
+      <section className="ds-card p-4 min-[600px]:p-6 flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Bell className="h-4 w-4" style={{ color: 'var(--accent)' }} />
             <div>
-              <h3 className="text-sm font-bold text-white">Automated Briefings &amp; Home Assistant Push Alerts</h3>
-              <p className="text-xs text-slate-400">
-                Text-only push notifications via your HA companion app (zero Garmin data stored in HA)
+              <h3 className="type-title-2" style={{ color: 'var(--text-primary)' }}>
+                Automated Briefings &amp; Home Assistant Push Alerts
+              </h3>
+              <p className="type-caption" style={{ color: 'var(--text-secondary)' }}>
+                Text-only alerts via your HA companion app (zero Garmin data stored in HA)
               </p>
             </div>
           </div>
-          <label className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer">
+          <label className="ds-subcard px-3 py-2 inline-flex items-center gap-2 type-caption font-semibold cursor-pointer" style={{ color: 'var(--text-primary)' }}>
             <input
               type="checkbox"
               checked={settings.notifications.enabled}
@@ -580,49 +537,38 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
                   notifications: { ...settings.notifications, enabled: e.target.checked },
                 })
               }
-              className="accent-cyan-400"
+              style={{ accentColor: 'var(--accent)' }}
             />
             Enable Scheduler &amp; Push
           </label>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 text-xs">
-          <label className="text-slate-400">
+        <div className="grid grid-cols-1 min-[600px]:grid-cols-2 min-[1200px]:grid-cols-4 gap-3 type-caption">
+          <label className="flex flex-col gap-1" style={{ color: 'var(--text-secondary)' }}>
             Home Assistant URL
             <input
               value={settings.notifications.ha_url}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  notifications: { ...settings.notifications, ha_url: e.target.value },
-                })
-              }
-              placeholder="http://192.168.1.43:8123"
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white"
+              onChange={(e) => setSettings({ ...settings, notifications: { ...settings.notifications, ha_url: e.target.value } })}
+              className="ds-input"
             />
           </label>
-          <label className="text-slate-400">
+          <label className="flex flex-col gap-1" style={{ color: 'var(--text-secondary)' }}>
             HA Long-Lived Token {settings.notifications.has_ha_token ? '(saved)' : ''}
             <input
               type="password"
               value={haToken}
               onChange={(e) => setHaToken(e.target.value)}
-              placeholder={settings.notifications.has_ha_token ? '••••••••••••' : 'Paste HA profile token'}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white"
+              placeholder={settings.notifications.has_ha_token ? '••••••••••••' : 'Paste HA token'}
+              className="ds-input"
             />
           </label>
-          <label className="text-slate-400">
+          <label className="flex flex-col gap-1" style={{ color: 'var(--text-secondary)' }}>
             HA Mobile Notify Service
             <input
               list="ha-notify-services"
               value={settings.notifications.ha_notify_service}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  notifications: { ...settings.notifications, ha_notify_service: e.target.value },
-                })
-              }
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white"
+              onChange={(e) => setSettings({ ...settings, notifications: { ...settings.notifications, ha_notify_service: e.target.value } })}
+              className="ds-input"
             />
             <datalist id="ha-notify-services">
               <option value="mobile_app_motorola_edge_60_pro" />
@@ -630,142 +576,89 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
               <option value="mobile_app_tb336fu" />
             </datalist>
           </label>
-          <label className="text-slate-400">
+          <label className="flex flex-col gap-1" style={{ color: 'var(--text-secondary)' }}>
             VeloCoach Tap-to-Open URL
             <input
               value={settings.notifications.app_url}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  notifications: { ...settings.notifications, app_url: e.target.value },
-                })
-              }
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white"
+              onChange={(e) => setSettings({ ...settings, notifications: { ...settings.notifications, app_url: e.target.value } })}
+              className="ds-input"
             />
           </label>
         </div>
 
-        {/* Schedule & Trigger Toggles */}
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 text-xs">
-          <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 flex items-center justify-between gap-2">
-            <label className="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
+        <div className="grid grid-cols-1 min-[600px]:grid-cols-2 min-[1200px]:grid-cols-4 gap-3 type-caption">
+          <div className="ds-subcard p-3 flex items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2 cursor-pointer" style={{ color: 'var(--text-primary)' }}>
               <input
                 type="checkbox"
                 checked={settings.notifications.morning_enabled}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    notifications: { ...settings.notifications, morning_enabled: e.target.checked },
-                  })
-                }
-                className="accent-cyan-400"
+                onChange={(e) => setSettings({ ...settings, notifications: { ...settings.notifications, morning_enabled: e.target.checked } })}
+                style={{ accentColor: 'var(--accent)' }}
               />
               Morning
             </label>
             <input
               type="time"
               value={settings.notifications.morning_time}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  notifications: { ...settings.notifications, morning_time: e.target.value },
-                })
-              }
-              className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white tabular"
+              onChange={(e) => setSettings({ ...settings, notifications: { ...settings.notifications, morning_time: e.target.value } })}
+              className="ds-input !w-auto !min-h-[32px] tabular"
             />
           </div>
 
-          <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 flex items-center justify-between gap-2">
-            <label className="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
+          <div className="ds-subcard p-3 flex items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2 cursor-pointer" style={{ color: 'var(--text-primary)' }}>
               <input
                 type="checkbox"
                 checked={settings.notifications.evening_enabled}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    notifications: { ...settings.notifications, evening_enabled: e.target.checked },
-                  })
-                }
-                className="accent-indigo-400"
+                onChange={(e) => setSettings({ ...settings, notifications: { ...settings.notifications, evening_enabled: e.target.checked } })}
+                style={{ accentColor: 'var(--purple)' }}
               />
               Evening
             </label>
             <input
               type="time"
               value={settings.notifications.evening_time}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  notifications: { ...settings.notifications, evening_time: e.target.value },
-                })
-              }
-              className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white tabular"
+              onChange={(e) => setSettings({ ...settings, notifications: { ...settings.notifications, evening_time: e.target.value } })}
+              className="ds-input !w-auto !min-h-[32px] tabular"
             />
           </div>
 
-          <label className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 flex items-center gap-2 text-slate-200 cursor-pointer">
+          <label className="ds-subcard p-3 flex items-center gap-2 cursor-pointer" style={{ color: 'var(--text-primary)' }}>
             <input
               type="checkbox"
               checked={settings.notifications.post_training_enabled}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  notifications: { ...settings.notifications, post_training_enabled: e.target.checked },
-                })
-              }
-              className="accent-emerald-400"
+              onChange={(e) => setSettings({ ...settings, notifications: { ...settings.notifications, post_training_enabled: e.target.checked } })}
+              style={{ accentColor: 'var(--good)' }}
             />
             Post-Ride: Training / Zwift
           </label>
 
-          <label className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 flex items-center gap-2 text-slate-200 cursor-pointer">
+          <label className="ds-subcard p-3 flex items-center gap-2 cursor-pointer" style={{ color: 'var(--text-primary)' }}>
             <input
               type="checkbox"
               checked={settings.notifications.post_commute_enabled}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  notifications: { ...settings.notifications, post_commute_enabled: e.target.checked },
-                })
-              }
-              className="accent-amber-400"
+              onChange={(e) => setSettings({ ...settings, notifications: { ...settings.notifications, post_commute_enabled: e.target.checked } })}
+              style={{ accentColor: 'var(--warn)' }}
             />
             Post-Ride: Commutes
           </label>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={handleTestPush}
-            disabled={busy}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
-          >
-            <Send className="h-3.5 w-3.5" />
-            Send Test Push
+          <button onClick={handleTestPush} disabled={busy} className="ds-btn-sm ds-btn-primary">
+            <Send className="h-3.5 w-3.5" /> Send Test Push
           </button>
-          <button
-            onClick={() => handleTriggerJob('morning')}
-            disabled={busy}
-            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-          >
+          <button onClick={() => handleTriggerJob('morning')} disabled={busy} className="ds-btn-sm ds-btn-secondary">
             Run Morning Now
           </button>
-          <button
-            onClick={() => handleTriggerJob('evening')}
-            disabled={busy}
-            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-          >
+          <button onClick={() => handleTriggerJob('evening')} disabled={busy} className="ds-btn-sm ds-btn-secondary">
             Run Evening Now
           </button>
-          <button
-            onClick={() => handleTriggerJob('poll')}
-            disabled={busy}
-            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-          >
-            Poll New Rides Now
+          <button onClick={() => handleTriggerJob('poll')} disabled={busy} className="ds-btn-sm ds-btn-secondary">
+            Poll Rides Now
           </button>
-          <div className="ml-auto flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
-            <span>Intervals rides: every {settings.notifications.poll_interval_min}m</span>
+          <div className="ml-auto flex flex-wrap items-center gap-3 type-caption" style={{ color: 'var(--text-secondary)' }}>
+            <span>Intervals: every {settings.notifications.poll_interval_min}m</span>
             <label className="inline-flex items-center gap-1.5">
               Garmin health:
               <select
@@ -773,13 +666,10 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
                 onChange={(e) =>
                   setSettings({
                     ...settings,
-                    notifications: {
-                      ...settings.notifications,
-                      garmin_poll_interval_min: Number(e.target.value),
-                    },
+                    notifications: { ...settings.notifications, garmin_poll_interval_min: Number(e.target.value) },
                   })
                 }
-                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-white"
+                className="ds-input !w-auto !min-h-[32px]"
               >
                 <option value={60}>Every 1h</option>
                 <option value={120}>Every 2h</option>
@@ -792,100 +682,74 @@ export const SettingsView: React.FC<{ onDataChanged: () => void }> = ({ onDataCh
         </div>
 
         {notifLog.length > 0 && (
-          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-1.5">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Recent Push Log
-            </div>
+          <div className="ds-subcard p-3 flex flex-col gap-1.5">
+            <div className="type-micro" style={{ color: 'var(--text-tertiary)' }}>Recent Push Log</div>
             {notifLog.slice(0, 4).map((n) => (
-              <div key={n.id} className="flex items-center justify-between gap-2 text-xs">
-                <span className="truncate text-slate-300">
-                  <strong className={n.status === 'sent' ? 'text-emerald-300' : 'text-rose-300'}>
+              <div key={n.id} className="flex items-center justify-between gap-2 type-caption">
+                <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                  <strong style={{ color: n.status === 'sent' ? 'var(--good)' : 'var(--danger)' }}>
                     [{n.status}]
                   </strong>{' '}
                   {n.title}
                 </span>
-                <span className="shrink-0 text-[10px] text-slate-500 tabular">{n.created_at.slice(0, 16)}</span>
+                <span className="shrink-0 tabular" style={{ color: 'var(--text-tertiary)' }}>
+                  {n.created_at.slice(0, 16)}
+                </span>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </section>
 
-      {/* 4. Local llama.cpp Server Status */}
-      <div className="card p-5 space-y-3">
+      {/* Row 4: Local llama.cpp Server */}
+      <section className="ds-card p-4 min-[600px]:p-6 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Cpu className="h-4 w-4 text-cyan-400" />
-            <h3 className="text-sm font-bold text-white">Local llama.cpp Inference Server</h3>
+            <Cpu className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+            <h3 className="type-title-2" style={{ color: 'var(--text-primary)' }}>Local llama.cpp Inference Server</h3>
           </div>
           <div className="flex items-center gap-2">
             {llmHealth && (
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                  llmHealth.ok ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
-                }`}
-              >
-                {llmHealth.ok ? `Online · ${llmHealth.models.length} presets` : `Offline (${llmHealth.error})`}
+              <span className={llmHealth.ok ? 'ds-pill ds-pill-good' : 'ds-pill ds-pill-danger'}>
+                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: llmHealth.ok ? 'var(--good)' : 'var(--danger)' }} />
+                {llmHealth.ok ? `Online · ${llmHealth.models.length} presets` : 'Offline'}
               </span>
             )}
-            <button
-              onClick={() => api.getLlmHealth().then(setLlmHealth)}
-              className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-300 hover:text-white"
-            >
+            <button onClick={() => api.getLlmHealth().then(setLlmHealth)} className="ds-btn-sm ds-btn-secondary">
               Test Connection
             </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 text-xs">
-          <label className="text-slate-400">
-            Server URL
-            <input
-              value={settings.llm.base_url}
-              onChange={(e) => setSettings({ ...settings, llm: { ...settings.llm, base_url: e.target.value } })}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white"
-            />
-          </label>
-          <label className="text-slate-400">
-            Fast Model (Commutes)
-            <input
-              value={settings.llm.fast_model}
-              onChange={(e) => setSettings({ ...settings, llm: { ...settings.llm, fast_model: e.target.value } })}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white"
-            />
-          </label>
-          <label className="text-slate-400">
-            Primary Coach Model
-            <input
-              value={settings.llm.coach_model}
-              onChange={(e) => setSettings({ ...settings, llm: { ...settings.llm, coach_model: e.target.value } })}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white"
-            />
-          </label>
-          <label className="text-slate-400">
-            Deep Think Planner Model
-            <input
-              value={settings.llm.think_model}
-              onChange={(e) => setSettings({ ...settings, llm: { ...settings.llm, think_model: e.target.value } })}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-white"
-            />
-          </label>
+        <div className="grid grid-cols-1 min-[600px]:grid-cols-2 min-[1200px]:grid-cols-4 gap-3 type-caption">
+          {[
+            { label: 'Server URL', k: 'base_url' as const },
+            { label: 'Fast Model (Commutes)', k: 'fast_model' as const },
+            { label: 'Primary Coach Model', k: 'coach_model' as const },
+            { label: 'Deep Think Planner', k: 'think_model' as const },
+          ].map(({ label, k }) => (
+            <label key={k} className="flex flex-col gap-1" style={{ color: 'var(--text-secondary)' }}>
+              {label}
+              <input
+                value={settings.llm[k]}
+                onChange={(e) => setSettings({ ...settings, llm: { ...settings.llm, [k]: e.target.value } })}
+                className="ds-input"
+              />
+            </label>
+          ))}
         </div>
 
         {llmHealth?.ok && llmHealth.models.length > 0 && (
           <div className="flex flex-wrap gap-2 pt-1">
             {llmHealth.models.map((m) => (
-              <span
-                key={m.id}
-                className="rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1 text-[11px] text-slate-300"
-              >
-                <strong className="text-cyan-300">{m.id}</strong>{' '}
-                <span className="text-slate-500">({m.state}{m.n_ctx ? ` · ${Math.round(m.n_ctx / 1024)}k ctx` : ''})</span>
+              <span key={m.id} className="ds-pill tabular">
+                <strong style={{ color: 'var(--accent)' }}>{m.id}</strong>
+                <span>({m.state}{m.n_ctx ? ` · ${Math.round(m.n_ctx / 1024)}k` : ''})</span>
               </span>
             ))}
           </div>
         )}
-      </div>
+      </section>
     </div>
   )
 }
