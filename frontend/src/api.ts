@@ -20,6 +20,7 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getDashboard: (days = 90) => apiFetch<DashboardPayload>(`/api/dashboard?days=${days}`),
+  getPmc: (days = 90) => apiFetch<{ days: number; pmc: DashboardPayload['pmc'] }>(`/api/pmc?days=${days}`),
   submitCheckin: (payload: { legs: number; energy: number; soreness: number; notes: string }) =>
     apiFetch<{ ok: boolean; readiness: DashboardPayload['readiness'] }>('/api/checkin', {
       method: 'POST',

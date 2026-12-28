@@ -1,6 +1,5 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
-  Area,
   Bar,
   BarChart,
   CartesianGrid,
@@ -14,8 +13,10 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import type { DashboardPayload } from '../types'
+import { api } from '../api'
+import type { DashboardPayload, PmcPoint } from '../types'
 import { FtpIntelligenceCard } from '../components/FtpIntelligenceCard'
+import { PmcChart, type PmcRange } from '../components/PmcChart'
 
 const TOOLTIP_STYLE = {
   backgroundColor: 'var(--chart-tooltip-bg)',
@@ -25,9 +26,46 @@ const TOOLTIP_STYLE = {
   fontSize: 12,
 }
 
+const RANGE_OPTIONS: { days: PmcRange; label: string }[] = [
+  { days: 30, label: '30d' },
+  { days: 42, label: '42d' },
+  { days: 90, label: '90d' },
+  { days: 180, label: '180d' },
+  { days: 365, label: '1y' },
+]
+
 export const FormHealthView: React.FC<{ data: DashboardPayload; onRefresh: () => void }> = ({ data, onRefresh }) => {
-  const [range, setRange] = useState<30 | 60 | 90>(90)
-  const slice = data.pmc.slice(-range)
+  const [range, setRange] = useState<PmcRange>(90)
+  const [extendedPmc, setExtendedPmc] = useState<PmcPoint[] | null>(null)
+  const [loadingRange, setLoadingRange] = useState(false)
+
+  useEffect(() => {
+    if (range <= data.pmc.length) {
+      return
+    }
+    if (extendedPmc && extendedPmc.length >= range) {
+      return
+    }
+    let cancelled = false
+    setLoadingRange(true)
+    api
+      .getPmc(365)
+      .then((res) => {
+        if (!cancelled) setExtendedPmc(res.pmc)
+      })
+      .catch(() => {
+        // fallback gracefully to 90d dashboard pmc
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingRange(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [range, data.pmc.length, extendedPmc])
+
+  const activePmc = range > data.pmc.length && extendedPmc ? extendedPmc : data.pmc
+  const slice = activePmc.slice(-range)
   const hrvBase = data.readiness.hrv_baseline_60d
 
   return (
@@ -38,23 +76,31 @@ export const FormHealthView: React.FC<{ data: DashboardPayload; onRefresh: () =>
             Form, Fitness &amp; Daily Health
           </h2>
           <p className="type-caption mt-1" style={{ color: 'var(--text-secondary)' }}>
-            AI FTP Forecast, Performance Management Chart (CTL/ATL/TSB), HRV, Resting HR, Sleep &amp; Body Battery
+            Fitness · Fatigue · Form zones, AI FTP Forecast, HRV, Resting HR, Sleep &amp; Body Battery
           </p>
         </div>
         <div className="ds-segmented" role="tablist" aria-label="Chart timeframe">
-          {([30, 60, 90] as const).map((r) => (
+          {RANGE_OPTIONS.map((opt) => (
             <button
-              key={r}
+              key={opt.days}
               role="tab"
-              aria-selected={range === r}
-              onClick={() => setRange(r)}
+              aria-selected={range === opt.days}
+              onClick={() => setRange(opt.days)}
               className="ds-segmented-btn tabular"
             >
-              {r}d
+              {opt.label}
             </button>
           ))}
         </div>
       </div>
+
+      {/* Intervals.icu-style Two-Pane Synchronized PMC Chart */}
+      <PmcChart
+        pmc={activePmc}
+        plannedWorkouts={data.planned_workouts}
+        rangeDays={range}
+        loadingRange={loadingRange}
+      />
 
       {/* AI FTP Detection & 8-Week Forecast */}
       {data.ftp_intelligence && (
@@ -65,36 +111,6 @@ export const FormHealthView: React.FC<{ data: DashboardPayload; onRefresh: () =>
           onAccepted={onRefresh}
         />
       )}
-
-      {/* PMC Chart */}
-      <section className="ds-card p-4 min-[600px]:p-6">
-        <div className="mb-4">
-          <h3 className="type-title-2" style={{ color: 'var(--text-primary)' }}>
-            Performance Management Chart (Fitness · Fatigue · Form)
-          </h3>
-          <p className="type-caption mt-1" style={{ color: 'var(--text-secondary)' }}>
-            Stacked bars separate daily Commute TSS (amber) from Structured / Zwift Training TSS (blue)
-          </p>
-        </div>
-        <div className="h-72 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={slice} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
-              <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 3" />
-              <XAxis dataKey="date" tick={{ fill: 'var(--chart-axis)', fontSize: 11 }} tickFormatter={(v) => v.slice(5)} minTickGap={22} />
-              <YAxis yAxisId="left" tick={{ fill: 'var(--chart-axis)', fontSize: 11 }} />
-              <YAxis yAxisId="right" orientation="right" tick={{ fill: 'var(--chart-axis)', fontSize: 11 }} />
-              <Tooltip contentStyle={TOOLTIP_STYLE} />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
-              <ReferenceLine yAxisId="left" y={0} stroke="var(--border-strong)" />
-              <Bar yAxisId="right" dataKey="commute_tss" stackId="tss" name="Commute TSS" fill="#f59e0b" fillOpacity={0.5} isAnimationActive={false} />
-              <Bar yAxisId="right" dataKey="training_tss" stackId="tss" name="Training TSS" fill="#0ea5e9" fillOpacity={0.5} isAnimationActive={false} />
-              <Area yAxisId="left" type="monotone" dataKey="tsb" name="Form (TSB)" stroke="#10b981" fill="#10b981" fillOpacity={0.14} strokeWidth={1.8} isAnimationActive={false} />
-              <Line yAxisId="left" type="monotone" dataKey="ctl" name="Fitness (CTL)" stroke="#0284c7" strokeWidth={2.4} dot={false} isAnimationActive={false} />
-              <Line yAxisId="left" type="monotone" dataKey="atl" name="Fatigue (ATL)" stroke="#ea580c" strokeWidth={2} dot={false} isAnimationActive={false} />
-            </ComposedChart>
-          </ResponsiveContainer>
-        </div>
-      </section>
 
       {/* HRV + RHR & Sleep + Body Battery (12/12 on 24-col grid) */}
       <div className="ds-grid">

@@ -366,6 +366,15 @@ def get_dashboard(days: int = Query(90, ge=14, le=365)) -> dict[str, Any]:
     }
 
 
+@app.get("/api/pmc")
+def get_pmc_series_api(days: int = Query(90, ge=14, le=365)) -> dict[str, Any]:
+    """Lightweight endpoint returning daily PMC + wellness series for up to 365 days."""
+    activities = db.list_activities(days=max(days + 42, 90), limit=1500)
+    wellness = db.list_wellness(days=max(days + 42, 90))
+    pmc = compute_pmc_series(activities, wellness, days=days)
+    return {"days": days, "pmc": pmc}
+
+
 @app.post("/api/checkin")
 def submit_checkin(req: CheckInRequest) -> dict[str, Any]:
     today_key = date.today().isoformat()
