@@ -517,13 +517,13 @@ export const SettingsView: React.FC<{
       <section className="ds-card p-4 min-[600px]:p-6 flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Bell className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+            <Bell className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
             <div>
               <h3 className="type-title-2" style={{ color: 'var(--text-primary)' }}>
-                Automated Briefings &amp; Home Assistant Push Alerts
+                Home Assistant Companion Push Notifications
               </h3>
               <p className="type-caption" style={{ color: 'var(--text-secondary)' }}>
-                Text-only alerts via your HA companion app (zero Garmin data stored in HA)
+                Optional text-only push alerts via the HA Companion App (zero Garmin data stored in HA). Telegram Coach briefings are managed separately by your Telegram Coach bot.
               </p>
             </div>
           </div>
@@ -539,7 +539,7 @@ export const SettingsView: React.FC<{
               }
               style={{ accentColor: 'var(--accent)' }}
             />
-            Enable Scheduler &amp; Push
+            Enable Background Sync &amp; HA Push
           </label>
         </div>
 
@@ -595,7 +595,7 @@ export const SettingsView: React.FC<{
                 onChange={(e) => setSettings({ ...settings, notifications: { ...settings.notifications, morning_enabled: e.target.checked } })}
                 style={{ accentColor: 'var(--accent)' }}
               />
-              Morning
+              Morning (HA)
             </label>
             <input
               type="time"
@@ -613,7 +613,7 @@ export const SettingsView: React.FC<{
                 onChange={(e) => setSettings({ ...settings, notifications: { ...settings.notifications, evening_enabled: e.target.checked } })}
                 style={{ accentColor: 'var(--purple)' }}
               />
-              Evening
+              Evening (HA)
             </label>
             <input
               type="time"
@@ -630,7 +630,7 @@ export const SettingsView: React.FC<{
               onChange={(e) => setSettings({ ...settings, notifications: { ...settings.notifications, post_training_enabled: e.target.checked } })}
               style={{ accentColor: 'var(--good)' }}
             />
-            Post-Ride: Training / Zwift
+            Training / Zwift (HA)
           </label>
 
           <label className="ds-subcard p-3 flex items-center gap-2 cursor-pointer" style={{ color: 'var(--text-primary)' }}>
@@ -640,19 +640,19 @@ export const SettingsView: React.FC<{
               onChange={(e) => setSettings({ ...settings, notifications: { ...settings.notifications, post_commute_enabled: e.target.checked } })}
               style={{ accentColor: 'var(--warn)' }}
             />
-            Post-Ride: Commutes
+            Commutes (HA)
           </label>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button onClick={handleTestPush} disabled={busy} className="ds-btn-sm ds-btn-primary">
-            <Send className="h-3.5 w-3.5" /> Send Test Push
+            <Send className="h-3.5 w-3.5" /> Send HA Test Push
           </button>
           <button onClick={() => handleTriggerJob('morning')} disabled={busy} className="ds-btn-sm ds-btn-secondary">
-            Run Morning Now
+            Send HA Morning Now
           </button>
           <button onClick={() => handleTriggerJob('evening')} disabled={busy} className="ds-btn-sm ds-btn-secondary">
-            Run Evening Now
+            Send HA Evening Now
           </button>
           <button onClick={() => handleTriggerJob('poll')} disabled={busy} className="ds-btn-sm ds-btn-secondary">
             Poll Rides Now
