@@ -320,7 +320,8 @@ def test_ftp_detection_and_forecast(tmp_path: Path):
     dash = client.get("/api/dashboard").json()
     fi = dash["ftp_intelligence"]
     assert fi["set_ftp"] == 242
-    assert 202 <= fi["detected_ftp"] <= 216
+    # Fresh Intervals.icu rolling eFTP (5d old) should match 208 W directly without EF inflation
+    assert fi["detected_ftp"] == 208
     assert fi["verdict"] == "recalibrate_down"
     assert fi["peak_ftp"] == 242
     assert fi["forecast_28d"] > fi["detected_ftp"]

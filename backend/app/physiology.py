@@ -799,14 +799,30 @@ def compute_ftp_intelligence(
         ef_delta_pct = ((mean(ef_recent) - mean(ef_prior)) / max(mean(ef_prior), 0.5)) * 100.0
 
     # 3. Compute Live Detected eFTP
+    # Trust Intervals.icu's rolling power-curve eFTP directly when fresh (<= 21d) to avoid
+    # double-counting recent gains via EF noise. Only apply a gentle sub-max EF nudge when
+    # rolling eFTP is stale (> 21d without a hard power-curve update).
+    rolling_age_days: int | None = None
+    if latest_rolling_date:
+        try:
+            rolling_age_days = (today - date.fromisoformat(latest_rolling_date)).days
+        except Exception:
+            rolling_age_days = None
+
     if latest_rolling_eftp is not None:
-        # Gentle sub-max EF nudge capped at +/- 3% so steady base gains show up before an all-out test
-        ef_nudge = max(-0.025, min(0.03, (ef_delta_pct / 100.0) * 0.45))
-        detected_ftp = int(round(latest_rolling_eftp * (1.0 + ef_nudge)))
-        source_detail = (
-            f"Intervals.icu rolling eFTP ({round(latest_rolling_eftp)} W on {latest_rolling_date})"
-            + (f" + {ef_delta_pct:+.1f}% EF efficiency trend" if abs(ef_delta_pct) >= 1.5 else "")
-        )
+        if rolling_age_days is not None and rolling_age_days > 21 and abs(ef_delta_pct) >= 1.5:
+            ef_nudge = max(-0.02, min(0.02, (ef_delta_pct / 100.0) * 0.35))
+            detected_ftp = int(round(latest_rolling_eftp * (1.0 + ef_nudge)))
+            source_detail = (
+                f"Intervals.icu rolling eFTP ({round(latest_rolling_eftp)} W on {latest_rolling_date}, "
+                f"{ef_delta_pct:+.1f}% EF base adjustment)"
+            )
+        else:
+            detected_ftp = int(round(latest_rolling_eftp))
+            source_detail = (
+                f"Intervals.icu rolling eFTP ({round(latest_rolling_eftp)} W on {latest_rolling_date})"
+                + (f" · EF trend {ef_delta_pct:+.1f}%" if abs(ef_delta_pct) >= 1.5 else "")
+            )
     elif latest_cp is not None:
         detected_ftp = int(round(latest_cp * 1.02))
         source_detail = f"Power-model Critical Power ({round(latest_cp)} W)"
@@ -873,6 +889,11 @@ def compute_ftp_intelligence(
     # Slight dampening if planned weekly TSS is very low (<160)
     if planned_weekly_tss < 160:
         gain_pct_28d *= 0.45
+
+    # Feed Aerobic Efficiency (EF) trend into the forward forecast rather than inflating today's eFTP
+    if abs(ef_delta_pct) >= 1.5:
+        ef_forecast_adj = max(-0.005, min(0.008, (ef_delta_pct / 100.0) * 0.15))
+        gain_pct_28d = max(0.0, min(0.06, gain_pct_28d + ef_forecast_adj))
 
     forecast_28d = int(round(detected_ftp * (1.0 + gain_pct_28d)))
     forecast_56d = int(round(detected_ftp * (1.0 + gain_pct_28d * 1.78)))
