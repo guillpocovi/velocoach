@@ -55,7 +55,7 @@ async def send_ha_push(
     service = (cfg.get("ha_notify_service") or "").strip()
     if service.startswith("notify."):
         service = service.split(".", 1)[1]
-    app_url = (cfg.get("app_url") or "http://192.168.1.160:8090").strip().rstrip("/")
+    app_url = (cfg.get("app_url") or "http://192.168.1.163:8090").strip().rstrip("/")
 
     if not ha_url or not ha_token or not service:
         err = "Configure HA URL, Long-Lived Access Token, and mobile notify service in Settings."

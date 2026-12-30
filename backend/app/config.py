@@ -69,7 +69,7 @@ DEFAULT_SETTINGS: dict = {
         "client_secret": os.getenv("STRAVA_CLIENT_SECRET", ""),
         "redirect_uri": os.getenv(
             "STRAVA_REDIRECT_URI",
-            "http://192.168.1.160:8090/api/strava/callback",
+            "http://192.168.1.163:8090/api/strava/callback",
         ),
         "auto_upload_non_commutes": False,  # Safe Review Mode by default
         "access_token": "",
@@ -90,7 +90,7 @@ DEFAULT_SETTINGS: dict = {
         "ha_url": os.getenv("HA_URL", "http://192.168.1.43:8123"),
         "ha_token": os.getenv("HA_TOKEN", ""),
         "ha_notify_service": os.getenv("HA_NOTIFY_SERVICE", "mobile_app_motorola_edge_60_pro"),
-        "app_url": os.getenv("VELOCOACH_PUBLIC_URL", "http://192.168.1.160:8090"),
+        "app_url": os.getenv("VELOCOACH_PUBLIC_URL", "http://192.168.1.163:8090"),
         "morning_enabled": True,
         "morning_time": "06:45",
         "evening_enabled": True,

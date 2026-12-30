@@ -1,5 +1,6 @@
 # Local data, secrets, and user health telemetry (NEVER commit!)
 data/
+/data
 .env
 .env.*
 !.env.example

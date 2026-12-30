@@ -205,7 +205,7 @@ def _safe_settings_view(settings: dict[str, Any]) -> dict[str, Any]:
             "ha_url": settings["notifications"].get("ha_url", ""),
             "has_ha_token": bool(settings["notifications"].get("ha_token")),
             "ha_notify_service": settings["notifications"].get("ha_notify_service", "mobile_app_motorola_edge_60_pro"),
-            "app_url": settings["notifications"].get("app_url", "http://192.168.1.160:8090"),
+            "app_url": settings["notifications"].get("app_url", "http://192.168.1.163:8090"),
             "morning_enabled": bool(settings["notifications"].get("morning_enabled", True)),
             "morning_time": settings["notifications"].get("morning_time", "06:45"),
             "evening_enabled": bool(settings["notifications"].get("evening_enabled", True)),
