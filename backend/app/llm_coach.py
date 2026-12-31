@@ -18,7 +18,8 @@ The athlete commutes regularly by bike, trains indoors on Zwift, and rides outdo
 CRITICAL RULES:
 1. All numbers in the JSON telemetry context are pre-calculated and authoritative. Never invent metrics or contradict the physiological guardrails.
 2. Always account for weekday commute TSS and watch for "commute intensity creep" (riding commutes too hard in Zone 3 and sabotaging quality Zwift intervals).
-3. Be crisp, motivating, practical, and specific—use exact watt ranges, duration, and actionable pacing cues. Avoid generic fluff.
+3. Also account for non-cycling daily movement load (`daily_activity`: steps, active calories/minutes, floors) and daytime stress/respiration — big days on your feet (>10k–12k steps) add real leg fatigue even when cycling TSS is low.
+4. Be crisp, motivating, practical, and specific—use exact watt ranges, duration, and actionable pacing cues. Avoid generic fluff.
 """
 
 
@@ -122,7 +123,7 @@ async def get_or_generate_morning_briefing(
     prompt = (
         "Generate today's concise Morning Coaching Briefing based on this athlete telemetry JSON.\n"
         "Format with clean Markdown using these exact 4 short sections:\n"
-        "### Form & Readiness Verdict\n(2 crisp sentences summarizing readiness score, HRV/sleep, and CTL/ATL/TSB)\n"
+        "### Form & Readiness Verdict\n(2 crisp sentences summarizing readiness score, HRV/sleep, CTL/ATL/TSB, and yesterday's step/activity load if notable)\n"
         "### Today's Training Focus\n(Specific recommendation for today's workout with watt targets & why)\n"
         "### Commute Strategy\n(Exact pacing/zone guidance for today's commute given recent commute IF & load)\n"
         "### Coach's Edge\n(1 actionable tip for nutrition, cadence, or recovery today)\n\n"
@@ -171,7 +172,7 @@ async def get_or_generate_evening_briefing(
     prompt = (
         "Generate tonight's concise Evening Coaching Recap & Tomorrow Prep Briefing based on this athlete telemetry JSON.\n"
         "Format with clean Markdown using these exact 4 short sections:\n"
-        "### Today's Recap\n(2 sentences summarizing what was ridden today—commutes, Zwift/outdoor, TSS—and how it shifted fatigue/TSB)\n"
+        "### Today's Recap\n(2 sentences summarizing what was ridden today—commutes, Zwift/outdoor, TSS—plus today's step count/active load and how it shifted fatigue/TSB)\n"
         "### Recovery & Sleep Tonight\n(Specific hydration, carbs/protein, or bedtime target to absorb today's load)\n"
         "### Tomorrow's Focus\n(Preview tomorrow's planned workout/strength/rest from upcoming_7d_plan with key watt targets)\n"
         "### Tomorrow's Commute Prep\n(Whether to prep the commuter bike for easy Z1/Z2 or consider skipping the bike commute to stay fresh)\n\n"

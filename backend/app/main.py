@@ -457,6 +457,11 @@ def get_wellness_trends_api(days: int = Query(21, ge=7, le=180)) -> dict[str, An
             "stress": w.get("stress"),
             "readiness_garmin": w.get("readiness_garmin"),
             "weight_kg": w.get("weight_kg"),
+            "steps": w.get("steps"),
+            "active_kcal": w.get("active_kcal"),
+            "floors_ascended": w.get("floors_ascended"),
+            "active_mins": w.get("active_mins"),
+            "respiration_avg": w.get("respiration_avg"),
             "daily_tss": tss_by_day.get(dk, 0.0),
         }
         if rides_by_day.get(dk):
@@ -488,7 +493,19 @@ def get_wellness_trends_api(days: int = Query(21, ge=7, le=180)) -> dict[str, An
 
     recent_7 = series[-7:]
     prior = series[:-7]
-    metrics = ("hrv", "resting_hr", "sleep_hours", "sleep_score", "stress", "body_battery")
+    metrics = (
+        "hrv",
+        "resting_hr",
+        "sleep_hours",
+        "sleep_score",
+        "stress",
+        "body_battery",
+        "steps",
+        "active_kcal",
+        "floors_ascended",
+        "active_mins",
+        "respiration_avg",
+    )
     summary = {
         "days_with_data": len(series),
         "health_events_count": len(events),

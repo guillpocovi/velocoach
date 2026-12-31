@@ -88,6 +88,11 @@ CREATE TABLE IF NOT EXISTS wellness (
     stress REAL,
     readiness_garmin REAL,
     weight_kg REAL,
+    steps INTEGER,
+    active_kcal REAL,
+    floors_ascended REAL,
+    active_mins INTEGER,
+    respiration_avg REAL,
     subjective_legs INTEGER,
     subjective_energy INTEGER,
     subjective_soreness INTEGER,
@@ -212,6 +217,8 @@ class Database:
     def init_db(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            self._migrate_wellness_columns(conn)
+            self._backfill_wellness_activity_stats(conn)
             # Ensure default settings sections exist
             ts = now_iso()
             for key, default_val in DEFAULT_SETTINGS.items():
@@ -223,6 +230,111 @@ class Database:
                         "INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?)",
                         (key, json.dumps(default_val), ts),
                     )
+
+    @staticmethod
+    def _migrate_wellness_columns(conn: sqlite3.Connection) -> None:
+        """Idempotently add newer wellness columns to existing SQLite databases."""
+        existing = {
+            row["name"] for row in conn.execute("PRAGMA table_info(wellness)").fetchall()
+        }
+        additions = (
+            ("steps", "INTEGER"),
+            ("active_kcal", "REAL"),
+            ("floors_ascended", "REAL"),
+            ("active_mins", "INTEGER"),
+            ("respiration_avg", "REAL"),
+        )
+        for col, col_type in additions:
+            if col not in existing:
+                conn.execute(f"ALTER TABLE wellness ADD COLUMN {col} {col_type}")
+
+    @staticmethod
+    def _backfill_wellness_activity_stats(conn: sqlite3.Connection) -> None:
+        """Backfill steps / Garmin daily activity stats from stored wellness.raw_json where NULL."""
+        rows = conn.execute(
+            """
+            SELECT date_key, raw_json, steps, active_kcal, floors_ascended, active_mins, respiration_avg
+            FROM wellness
+            WHERE raw_json IS NOT NULL
+              AND (
+                  steps IS NULL
+                  OR active_kcal IS NULL
+                  OR floors_ascended IS NULL
+                  OR active_mins IS NULL
+                  OR respiration_avg IS NULL
+              )
+            """
+        ).fetchall()
+        for r in rows:
+            try:
+                raw = json.loads(r["raw_json"])
+            except Exception:
+                continue
+            if not isinstance(raw, dict):
+                continue
+            stats = raw.get("stats") if isinstance(raw.get("stats"), dict) else {}
+
+            steps = r["steps"]
+            if steps is None:
+                val = stats.get("totalSteps") if stats.get("totalSteps") is not None else raw.get("steps")
+                if val is not None:
+                    try:
+                        steps = int(round(float(val)))
+                    except (TypeError, ValueError):
+                        pass
+
+            active_kcal = r["active_kcal"]
+            if active_kcal is None and stats.get("activeKilocalories") is not None:
+                try:
+                    active_kcal = round(float(stats["activeKilocalories"]), 1)
+                except (TypeError, ValueError):
+                    pass
+
+            floors = r["floors_ascended"]
+            if floors is None and stats.get("floorsAscended") is not None:
+                try:
+                    floors = round(float(stats["floorsAscended"]), 1)
+                except (TypeError, ValueError):
+                    pass
+
+            active_mins = r["active_mins"]
+            if active_mins is None and (
+                stats.get("activeSeconds") is not None or stats.get("highlyActiveSeconds") is not None
+            ):
+                try:
+                    total_s = float(stats.get("activeSeconds") or 0) + float(stats.get("highlyActiveSeconds") or 0)
+                    active_mins = int(round(total_s / 60.0))
+                except (TypeError, ValueError):
+                    pass
+
+            resp = r["respiration_avg"]
+            if resp is None:
+                val = (
+                    stats.get("avgWakingRespirationValue")
+                    if stats.get("avgWakingRespirationValue") is not None
+                    else raw.get("respiration")
+                )
+                if val is not None:
+                    try:
+                        resp = round(float(val), 1)
+                    except (TypeError, ValueError):
+                        pass
+
+            if (
+                steps != r["steps"]
+                or active_kcal != r["active_kcal"]
+                or floors != r["floors_ascended"]
+                or active_mins != r["active_mins"]
+                or resp != r["respiration_avg"]
+            ):
+                conn.execute(
+                    """
+                    UPDATE wellness
+                    SET steps = ?, active_kcal = ?, floors_ascended = ?, active_mins = ?, respiration_avg = ?
+                    WHERE date_key = ?
+                    """,
+                    (steps, active_kcal, floors, active_mins, resp, r["date_key"]),
+                )
 
     def get_all_settings(self) -> dict[str, Any]:
         result = copy.deepcopy(DEFAULT_SETTINGS)
@@ -376,6 +488,7 @@ class Database:
             "date_key", "source", "ctl", "atl", "tsb", "ramp_rate",
             "resting_hr", "hrv", "hrv_sdnn", "sleep_secs", "sleep_score",
             "body_battery", "stress", "readiness_garmin", "weight_kg",
+            "steps", "active_kcal", "floors_ascended", "active_mins", "respiration_avg",
             "subjective_legs", "subjective_energy", "subjective_soreness",
             "notes", "raw_json", "is_demo", "updated_at",
         ]
@@ -400,6 +513,27 @@ class Database:
             stress = COALESCE(excluded.stress, wellness.stress),
             readiness_garmin = COALESCE(excluded.readiness_garmin, wellness.readiness_garmin),
             weight_kg = COALESCE(excluded.weight_kg, wellness.weight_kg),
+            steps = CASE
+                WHEN excluded.steps IS NULL THEN wellness.steps
+                WHEN wellness.steps IS NULL THEN excluded.steps
+                ELSE MAX(excluded.steps, wellness.steps)
+            END,
+            active_kcal = CASE
+                WHEN excluded.active_kcal IS NULL THEN wellness.active_kcal
+                WHEN wellness.active_kcal IS NULL THEN excluded.active_kcal
+                ELSE MAX(excluded.active_kcal, wellness.active_kcal)
+            END,
+            floors_ascended = CASE
+                WHEN excluded.floors_ascended IS NULL THEN wellness.floors_ascended
+                WHEN wellness.floors_ascended IS NULL THEN excluded.floors_ascended
+                ELSE MAX(excluded.floors_ascended, wellness.floors_ascended)
+            END,
+            active_mins = CASE
+                WHEN excluded.active_mins IS NULL THEN wellness.active_mins
+                WHEN wellness.active_mins IS NULL THEN excluded.active_mins
+                ELSE MAX(excluded.active_mins, wellness.active_mins)
+            END,
+            respiration_avg = COALESCE(excluded.respiration_avg, wellness.respiration_avg),
             subjective_legs = COALESCE(excluded.subjective_legs, wellness.subjective_legs),
             subjective_energy = COALESCE(excluded.subjective_energy, wellness.subjective_energy),
             subjective_soreness = COALESCE(excluded.subjective_soreness, wellness.subjective_soreness),

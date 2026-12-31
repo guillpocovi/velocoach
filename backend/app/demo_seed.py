@@ -265,6 +265,11 @@ def seed_demo_data(db: Database, days: int = 90) -> dict[str, Any]:
                 "stress": stress,
                 "readiness_garmin": round(min(95, max(35, (sleep_score * 0.4 + body_battery * 0.4 + 20) - fatigue_penalty))),
                 "weight_kg": round(74.4 - (i / days) * 0.6 + rng.uniform(-0.2, 0.2), 1),
+                "steps": int(round(max(2800, 7400 + (2600 if wd >= 5 else 0) + rng.uniform(-2400, 3800)))),
+                "active_kcal": round(max(180.0, 340.0 + day_tss * 5.2 + rng.uniform(-80, 140)), 1),
+                "floors_ascended": round(max(1.0, 6.0 + rng.uniform(-4.0, 8.0)), 1),
+                "active_mins": int(round(max(35, 95 + rng.uniform(-35, 65)))),
+                "respiration_avg": round(13.2 + fatigue_penalty * 0.08 + rng.uniform(-0.6, 0.6), 1),
                 "is_demo": 1,
             }
         )

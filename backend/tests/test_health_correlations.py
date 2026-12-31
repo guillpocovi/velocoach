@@ -369,3 +369,170 @@ def test_readiness_sleep_and_hrv_date_freshness(tmp_path: Path):
     assert r_fresh["sleep_is_today"] is True
     assert r_fresh["hrv_is_today"] is True
     assert r_fresh["sleep_latest_h"] == 9.2
+
+
+def test_wellness_activity_stats_migration_backfill_and_correlations(tmp_path: Path):
+    import json
+    import sqlite3
+    import app.main as main_mod
+    from app.physiology import (
+        build_coach_context,
+        compute_commute_analytics,
+        compute_pmc_series,
+        compute_progression_levels,
+        compute_readiness,
+        recommend_next_focus,
+    )
+
+    db_path = tmp_path / "legacy_wellness.db"
+    today = date.today()
+    d_garmin = (today - timedelta(days=2)).isoformat()
+    d_intervals = (today - timedelta(days=1)).isoformat()
+    d_today = today.isoformat()
+
+    # 1. Create a legacy wellness table WITHOUT the 5 new columns + seed raw_json rows
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        """
+        CREATE TABLE wellness (
+            date_key TEXT PRIMARY KEY,
+            source TEXT NOT NULL DEFAULT 'intervals',
+            ctl REAL, atl REAL, tsb REAL, ramp_rate REAL,
+            resting_hr REAL, hrv REAL, hrv_sdnn REAL,
+            sleep_secs INTEGER, sleep_score REAL, body_battery REAL,
+            stress REAL, readiness_garmin REAL, weight_kg REAL,
+            subjective_legs INTEGER, subjective_energy INTEGER, subjective_soreness INTEGER,
+            notes TEXT, raw_json TEXT, is_demo INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO wellness (date_key, source, resting_hr, hrv, sleep_secs, sleep_score, body_battery, stress, raw_json, is_demo, updated_at)
+        VALUES (?, 'garmin_direct', 44, 62, 28800, 84, 78, 32, ?, 0, '2026-12-29T08:00:00Z')
+        """,
+        (
+            d_garmin,
+            json.dumps(
+                {
+                    "stats": {
+                        "totalSteps": 14250,
+                        "activeKilocalories": 512.5,
+                        "floorsAscended": 11.0,
+                        "activeSeconds": 7200,
+                        "highlyActiveSeconds": 1800,
+                        "avgWakingRespirationValue": 13.4,
+                    }
+                }
+            ),
+        ),
+    )
+    conn.execute(
+        """
+        INSERT INTO wellness (date_key, source, resting_hr, hrv, sleep_secs, sleep_score, body_battery, stress, raw_json, is_demo, updated_at)
+        VALUES (?, 'intervals', 46, 54, 25200, 74, 64, 38, ?, 0, '2026-12-30T08:00:00Z')
+        """,
+        (
+            d_intervals,
+            json.dumps({"id": d_intervals, "steps": 9400, "respiration": 14.1}),
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    # 2. Initialize Database -> must migrate columns AND backfill both rows from raw_json
+    db = Database(db_path)
+    db.update_setting("demo_mode", False)
+    rows_by_day = {r["date_key"]: r for r in db.list_wellness(days=14)}
+
+    assert rows_by_day[d_garmin]["steps"] == 14250
+    assert rows_by_day[d_garmin]["active_kcal"] == 512.5
+    assert rows_by_day[d_garmin]["floors_ascended"] == 11.0
+    assert rows_by_day[d_garmin]["active_mins"] == 150
+    assert rows_by_day[d_garmin]["respiration_avg"] == 13.4
+
+    assert rows_by_day[d_intervals]["steps"] == 9400
+    assert rows_by_day[d_intervals]["respiration_avg"] == 14.1
+
+    # 3. Stale lower step count from Intervals must NOT overwrite higher Garmin step count
+    db.upsert_wellness({"date_key": d_garmin, "source": "intervals", "steps": 11000, "is_demo": 0})
+    rows_after = {r["date_key"]: r for r in db.list_wellness(days=14)}
+    assert rows_after[d_garmin]["steps"] == 14250
+    # Higher step count DOES advance it
+    db.upsert_wellness({"date_key": d_garmin, "source": "garmin_direct", "steps": 15100, "is_demo": 0})
+    rows_after2 = {r["date_key"]: r for r in db.list_wellness(days=14)}
+    assert rows_after2[d_garmin]["steps"] == 15100
+
+    # Add today's row + low-step baseline days so step correlations fire cleanly
+    db.upsert_wellness(
+        {
+            "date_key": d_today,
+            "source": "garmin_direct",
+            "resting_hr": 45.0,
+            "hrv": 58.0,
+            "sleep_secs": 27000,
+            "sleep_score": 80.0,
+            "body_battery": 76.0,
+            "stress": 25.0,
+            "readiness_garmin": 79.0,
+            "steps": 3200,
+            "active_kcal": 180.0,
+            "active_mins": 42,
+            "respiration_avg": 13.2,
+            "is_demo": 0,
+        }
+    )
+    for offset in (5, 4, 3):
+        dk = (today - timedelta(days=offset)).isoformat()
+        db.upsert_wellness(
+            {
+                "date_key": dk,
+                "source": "garmin_direct",
+                "resting_hr": 43.0,
+                "hrv": 65.0,
+                "sleep_secs": 29000,
+                "sleep_score": 88.0,
+                "body_battery": 84.0,
+                "steps": 3800,
+                "is_demo": 0,
+            }
+        )
+
+    main_mod.db = db
+    client = TestClient(main_mod.app)
+
+    # 4. /api/wellness exposes steps + new stats and summary averages
+    well = client.get("/api/wellness?days=14").json()
+    by_day = {d["date"]: d for d in well["daily"]}
+    assert by_day[d_garmin]["steps"] == 15100
+    assert by_day[d_garmin]["active_kcal"] == 512.5
+    assert by_day[d_garmin]["floors_ascended"] == 11.0
+    assert by_day[d_garmin]["active_mins"] == 150
+    assert by_day[d_garmin]["respiration_avg"] == 13.4
+    assert well["summary"]["window_avg"]["steps"] is not None
+
+    # 5. /api/wellness/correlations computes step-bucket next-morning factors
+    corr = client.get("/api/wellness/correlations?days=30").json()
+    auto_map = {f["factor"]: f for f in corr["activity_load_factors"]}
+    assert "high_steps_12k_plus" in auto_map
+    assert auto_map["high_steps_12k_plus"]["sample_nights"] == 1
+    assert auto_map["high_steps_12k_plus"]["metrics"]["hrv"]["avg"] == 54.0
+    assert "moderate_steps_8k_12k" in auto_map
+    assert "low_steps_lt_5k" in auto_map
+
+    # 6. build_coach_context surfaces daily_activity + stress/respiration for briefings
+    settings = db.get_all_settings()
+    pmc = compute_pmc_series([], db.list_wellness(days=30), days=30)
+    readiness = compute_readiness(pmc, settings["athlete"])
+    prog = compute_progression_levels([], ftp=250)
+    c_stats = compute_commute_analytics([], settings["commute_rules"])
+    nf = recommend_next_focus(readiness, prog, c_stats, pmc)
+    ctx = build_coach_context(settings, [], pmc, readiness, prog, c_stats, nf)
+
+    assert ctx["daily_activity"]["today_steps"] == 3200
+    assert ctx["daily_activity"]["yesterday_steps"] == 9400
+    assert ctx["daily_activity"]["high_step_days_7d_10k_plus"] == 1
+    assert ctx["daily_activity"]["steps_7d_avg"] is not None
+    assert ctx["readiness"]["stress"] == 25.0
+    assert ctx["readiness"]["readiness_garmin"] == 79.0
+    assert ctx["readiness"]["respiration_avg_brpm"] == 13.2

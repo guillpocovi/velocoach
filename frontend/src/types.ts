@@ -17,6 +17,11 @@ export interface PmcPoint {
   stress: number | null
   readiness_garmin: number | null
   weight_kg: number | null
+  steps?: number | null
+  active_kcal?: number | null
+  floors_ascended?: number | null
+  active_mins?: number | null
+  respiration_avg?: number | null
   subjective_legs: number | null
   subjective_energy: number | null
   subjective_soreness: number | null

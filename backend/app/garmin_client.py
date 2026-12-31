@@ -146,6 +146,18 @@ async def sync_garmin_wellness(db: Database, days: int = 21) -> dict[str, Any]:
                     row["body_battery"] = float(stats["bodyBatteryHighestValue"])
                 if stats.get("averageStressLevel") is not None and stats["averageStressLevel"] >= 0:
                     row["stress"] = float(stats["averageStressLevel"])
+                if stats.get("totalSteps") is not None:
+                    row["steps"] = int(round(float(stats["totalSteps"])))
+                if stats.get("activeKilocalories") is not None:
+                    row["active_kcal"] = round(float(stats["activeKilocalories"]), 1)
+                if stats.get("floorsAscended") is not None:
+                    row["floors_ascended"] = round(float(stats["floorsAscended"]), 1)
+                act_s = stats.get("activeSeconds")
+                hi_s = stats.get("highlyActiveSeconds")
+                if act_s is not None or hi_s is not None:
+                    row["active_mins"] = int(round(((act_s or 0) + (hi_s or 0)) / 60.0))
+                if stats.get("avgWakingRespirationValue") is not None:
+                    row["respiration_avg"] = round(float(stats["avgWakingRespirationValue"]), 1)
             except Exception:
                 pass
 

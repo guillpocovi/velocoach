@@ -211,6 +211,8 @@ async def sync_intervals(db: Database, days: int = 90) -> dict[str, Any]:
                 "stress": w.get("stress"),
                 "readiness_garmin": w.get("readiness"),
                 "weight_kg": w.get("weight"),
+                "steps": int(round(float(w["steps"]))) if w.get("steps") is not None else None,
+                "respiration_avg": round(float(w["respiration"]), 1) if w.get("respiration") is not None else None,
                 "raw_json": json.dumps(w),
                 "is_demo": 0,
             }

@@ -136,10 +136,18 @@ def compute_health_correlations(
     # 1. Normalize wellness mornings that have at least one physiological outcome
     mornings: list[dict[str, Any]] = []
     morning_by_date: dict[str, dict[str, Any]] = {}
+    steps_by_day: dict[str, int] = {}
     for w in wellness_rows:
         dk = w.get("date_key")
         if not dk:
             continue
+        if w.get("steps") is not None:
+            try:
+                st = int(w["steps"])
+                if st > 0:
+                    steps_by_day[dk] = st
+            except (TypeError, ValueError):
+                pass
         sleep_h = round(w["sleep_secs"] / 3600.0, 2) if w.get("sleep_secs") else None
         rec = {
             "date": dk,
@@ -233,6 +241,12 @@ def compute_health_correlations(
     str_d: list[str] = []
     eve_ride_m: list[dict[str, Any]] = []
     eve_ride_d: list[str] = []
+    high_steps_m: list[dict[str, Any]] = []
+    high_steps_d: list[str] = []
+    mod_steps_m: list[dict[str, Any]] = []
+    mod_steps_d: list[str] = []
+    low_steps_m: list[dict[str, Any]] = []
+    low_steps_d: list[str] = []
 
     for m in mornings:
         try:
@@ -255,6 +269,17 @@ def compute_health_correlations(
         if prev_dk in evening_ride_days:
             eve_ride_m.append(m)
             eve_ride_d.append(prev_dk)
+        prev_steps = steps_by_day.get(prev_dk)
+        if prev_steps is not None:
+            if prev_steps >= 12000:
+                high_steps_m.append(m)
+                high_steps_d.append(prev_dk)
+            elif prev_steps >= 8000:
+                mod_steps_m.append(m)
+                mod_steps_d.append(prev_dk)
+            elif prev_steps < 5000:
+                low_steps_m.append(m)
+                low_steps_d.append(prev_dk)
 
     auto_specs.extend(
         [
@@ -263,6 +288,9 @@ def compute_health_correlations(
             ("low_load_or_rest_lt50_tss", "Easy / Rest Day (<50 TSS)", rest_m, rest_d),
             ("recorded_strength_session", "Recorded Strength Activity", str_m, str_d),
             ("evening_ride_after_18h", "Evening Ride (Start >=18:00)", eve_ride_m, eve_ride_d),
+            ("high_steps_12k_plus", "High-Step Day (>=12,000 steps)", high_steps_m, high_steps_d),
+            ("moderate_steps_8k_12k", "Active Walking Day (8,000-11,999 steps)", mod_steps_m, mod_steps_d),
+            ("low_steps_lt_5k", "Low-Step / Sedentary Day (<5,000 steps)", low_steps_m, low_steps_d),
         ]
     )
 

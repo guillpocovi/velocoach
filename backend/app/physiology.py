@@ -102,6 +102,11 @@ def compute_pmc_series(
                 "stress": w.get("stress"),
                 "readiness_garmin": w.get("readiness_garmin"),
                 "weight_kg": w.get("weight_kg"),
+                "steps": w.get("steps"),
+                "active_kcal": w.get("active_kcal"),
+                "floors_ascended": w.get("floors_ascended"),
+                "active_mins": w.get("active_mins"),
+                "respiration_avg": w.get("respiration_avg"),
                 "subjective_legs": w.get("subjective_legs"),
                 "subjective_energy": w.get("subjective_energy"),
                 "subjective_soreness": w.get("subjective_soreness"),
@@ -1329,6 +1334,23 @@ def build_coach_context(
     """
     athlete = settings["athlete"]
     latest = pmc_series[-1] if pmc_series else {}
+    prev_day = pmc_series[-2] if len(pmc_series) >= 2 else {}
+    completed_7 = pmc_series[-8:-1] if len(pmc_series) >= 2 else pmc_series[-7:]
+    completed_30 = pmc_series[-31:-1] if len(pmc_series) >= 2 else pmc_series[-30:]
+    steps_7_vals = [p["steps"] for p in completed_7 if p.get("steps") is not None and p["steps"] > 0]
+    steps_30_vals = [p["steps"] for p in completed_30 if p.get("steps") is not None and p["steps"] > 0]
+    latest_stress = next(
+        (p["stress"] for p in reversed(pmc_series[-2:]) if p.get("stress") is not None),
+        None,
+    )
+    latest_garmin_readiness = next(
+        (p["readiness_garmin"] for p in reversed(pmc_series[-2:]) if p.get("readiness_garmin") is not None),
+        None,
+    )
+    latest_resp = next(
+        (p["respiration_avg"] for p in reversed(pmc_series[-3:]) if p.get("respiration_avg") is not None),
+        None,
+    )
     recent_14 = [
         {
             "date": a["date_key"],
@@ -1379,8 +1401,24 @@ def build_coach_context(
             "rhr_latest": readiness["rhr_latest"],
             "rhr_baseline": readiness["rhr_baseline_30d"],
             "sleep_hours": readiness["sleep_latest_h"],
+            "sleep_score": readiness.get("sleep_score"),
             "body_battery": readiness["body_battery"],
+            "stress": latest_stress,
+            "readiness_garmin": latest_garmin_readiness,
+            "respiration_avg_brpm": latest_resp,
             "guardrails": readiness["guardrails"],
+        },
+        "daily_activity": {
+            "today_steps": latest.get("steps"),
+            "yesterday_steps": prev_day.get("steps"),
+            "steps_7d_avg": round(mean(steps_7_vals)) if steps_7_vals else None,
+            "steps_30d_avg": round(mean(steps_30_vals)) if steps_30_vals else None,
+            "high_step_days_7d_10k_plus": sum(1 for v in steps_7_vals if v >= 10000),
+            "today_active_kcal": latest.get("active_kcal"),
+            "yesterday_active_kcal": prev_day.get("active_kcal"),
+            "today_active_mins": latest.get("active_mins"),
+            "yesterday_active_mins": prev_day.get("active_mins"),
+            "yesterday_floors_ascended": prev_day.get("floors_ascended"),
         },
         "progression_levels_1_to_10": {p["zone"]: p["level"] for p in progression},
         "commute_load": {
